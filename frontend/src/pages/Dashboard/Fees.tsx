@@ -5,6 +5,9 @@ import Table from '../../components/ui/Table';
 import Modal from '../../components/ui/Modal';
 import Input from '../../components/ui/Input';
 import { Plus, Pencil, Trash2 } from 'lucide-react';
+import { errorMessage } from '../../utils/api';
+
+const EMPTY_FEE = { name: '', description: '', default_amount: '', is_optional: false, rates: {} as Record<number, string> };
 
 const Fees: React.FC = () => {
   const [feeCategories, setFeeCategories] = useState<any[]>([]);
@@ -14,7 +17,8 @@ const Fees: React.FC = () => {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formError, setFormError] = useState('');
 
-  const [newFee, setNewFee] = useState({ name: '', description: '', default_amount: '' });
+  const [newFee, setNewFee] = useState(EMPTY_FEE);
+  const [gradeLevels, setGradeLevels] = useState<any[]>([]);
 
   const fetchFees = async () => {
     setIsLoading(true);
@@ -30,19 +34,23 @@ const Fees: React.FC = () => {
 
   useEffect(() => {
     fetchFees();
+    api.get('/grade-levels/?page_size=1000').then((res) => setGradeLevels(res.data)).catch((error) => console.error(error));
   }, []);
 
   const openAddModal = () => {
     setEditingId(null);
     setFormError('');
-    setNewFee({ name: '', description: '', default_amount: '' });
+    setNewFee(EMPTY_FEE);
     setIsAddModalOpen(true);
   };
 
   const openEditModal = (fee: any) => {
     setEditingId(fee.id);
     setFormError('');
-    setNewFee({ name: fee.name, description: fee.description || '', default_amount: String(fee.default_amount) });
+    setNewFee({
+      name: fee.name, description: fee.description || '', default_amount: String(fee.default_amount),
+      is_optional: fee.is_optional, rates: Object.fromEntries(fee.rates.map((r: any) => [r.grade_level, r.amount]))
+    });
     setIsAddModalOpen(true);
   };
 
@@ -53,7 +61,9 @@ const Fees: React.FC = () => {
     const payload = {
       name: newFee.name,
       description: newFee.description,
-      default_amount: parseFloat(newFee.default_amount)
+      default_amount: parseFloat(newFee.default_amount),
+      is_optional: newFee.is_optional,
+      rates: Object.entries(newFee.rates).filter(([, amount]) => amount !== '').map(([grade_level, amount]) => ({ grade_level: Number(grade_level), amount }))
     };
     try {
       if (editingId) {
@@ -62,11 +72,11 @@ const Fees: React.FC = () => {
         await api.post('/fee-categories/', payload);
       }
       setIsAddModalOpen(false);
-      setNewFee({ name: '', description: '', default_amount: '' });
+      setNewFee(EMPTY_FEE);
       setEditingId(null);
       fetchFees();
     } catch (error: any) {
-      setFormError(error.response?.data?.detail || 'Failed to save fee category.');
+      setFormError(errorMessage(error, 'Failed to save fee category.'));
     } finally {
       setIsSaving(false);
     }
@@ -102,7 +112,14 @@ const Fees: React.FC = () => {
             <tr key={fee.id} className="transition-colors hover:bg-muted/50">
               <td className="p-4 font-medium">{fee.name}</td>
               <td className="p-4 text-muted-foreground">{fee.description || '—'}</td>
-              <td className="p-4">ETB {parseFloat(fee.default_amount).toFixed(2)}</td>
+              <td className="p-4">ETB {parseFloat(fee.default_amount).toFixed(2)}
+                {fee.is_optional && <span className="ml-2 px-2 py-0.5 text-xs rounded-full bg-muted">Optional</span>}
+                {fee.rates.length > 0 && (
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {fee.rates.map((r: any) => `${r.grade_level_name}: ${parseFloat(r.amount).toFixed(2)}`).join(' · ')}
+                  </span>
+                )}
+              </td>
               <td className="p-4 text-right">
                 <div className="flex justify-end gap-2">
                   <Button variant="ghost" className="px-2" title="Edit" onClick={() => openEditModal(fee)}>
@@ -131,6 +148,21 @@ const Fees: React.FC = () => {
           <Input label="Name" value={newFee.name} onChange={(e) => setNewFee({...newFee, name: e.target.value})} placeholder="e.g. Tuition Fee" required />
           <Input label="Description" value={newFee.description} onChange={(e) => setNewFee({...newFee, description: e.target.value})} placeholder="Optional details" />
           <Input label="Default Amount (ETB)" type="number" step="0.01" value={newFee.default_amount} onChange={(e) => setNewFee({...newFee, default_amount: e.target.value})} required />
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={newFee.is_optional} onChange={(e) => setNewFee({...newFee, is_optional: e.target.checked})} />
+            Optional: bill only students who signed up (set per student on the Students page, under Fees)
+          </label>
+          {gradeLevels.length > 0 && (
+            <fieldset>
+              <legend className="mb-2 text-sm font-medium">Amount per grade (leave empty to use the default, 0 for free)</legend>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {gradeLevels.map((g) => (
+                  <Input key={g.id} label={g.name} type="number" min="0" step="0.01" placeholder={newFee.default_amount || 'Default'}
+                    value={newFee.rates[g.id] ?? ''} onChange={(e) => setNewFee({...newFee, rates: {...newFee.rates, [g.id]: e.target.value}})} />
+                ))}
+              </div>
+            </fieldset>
+          )}
         </div>
         <div className="flex justify-end gap-3 pt-4">
           <Button variant="ghost" onClick={() => setIsAddModalOpen(false)}>Cancel</Button>

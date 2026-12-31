@@ -7,10 +7,12 @@ from datetime import date, timedelta, time
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
 django.setup()
 
+from django.conf import settings
 from users.models import User
 from sis.models import StudentProfile, GuardianProfile, StudentGuardianRelation, StudentEnrollment
-from academics.models import Term, GradeLevel, Subject, Section
+from academics.models import Term, GradeLevel, Subject, Section, SubjectTeacher
 from timetable.models import Period, ClassSchedule
+from core.demo_data import delete_school_data
 
 # Data to use for random generation
 FIRST_NAMES = ["Abebe", "Kebede", "Aster", "Mulu", "Chala", "Tola", "Ayalew", "Dawit", "Saba", "Helen", "Bekele", "Tesfaye", "Alemu", "Tigist", "Selam", "Kidist", "Elias", "Abdi", "Hawa", "Fatuma", "Hirut", "Zenebe", "Dereje", "Mekdes", "Biniam", "Yonas", "Fasika", "Tsige", "Rahel", "Genet", "Mahlet", "Meron", "Abel", "Bereket", "Girma", "Hagos", "Solomon", "Samuel", "Tadesse", "Zewdu"]
@@ -27,18 +29,11 @@ def generate_username(first, last, role):
     return username
 
 def clear_db():
+    # This deletes everything. Never on a real school's server.
+    if not settings.DEBUG:
+        raise SystemExit("seed_db.py wipes the database, so it only runs with DJANGO_DEBUG=True.")
     print("Clearing existing data...")
-    ClassSchedule.objects.all().delete()
-    Period.objects.all().delete()
-    StudentGuardianRelation.objects.all().delete()
-    StudentEnrollment.objects.all().delete()
-    StudentProfile.objects.all().delete()
-    GuardianProfile.objects.all().delete()
-    Section.objects.all().delete()
-    Subject.objects.all().delete()
-    GradeLevel.objects.all().delete()
-    Term.objects.all().delete()
-    User.objects.exclude(is_superuser=True).delete()
+    delete_school_data()
 
 def seed_db():
     clear_db()
@@ -159,6 +154,7 @@ def seed_db():
             StudentGuardianRelation.objects.create(
                 student=student_profile,
                 guardian=guardian_profile,
+                relationship="Parent",
                 is_primary_contact=True
             )
 
@@ -180,25 +176,21 @@ def seed_db():
     days = ['MON', 'TUE', 'WED', 'THU', 'FRI']
     instruction_periods = [p for p in periods if not p.is_break]
 
-    for section in sections:
-        # Assign 1 random primary teacher for this section
-        primary_teacher = random.choice(teachers)
+    # Each class has one teacher per subject, and the timetable follows that.
+    for i, section in enumerate(sections):
+        course_teachers = {}
+        for j, subject in enumerate(subject_objs):
+            course_teachers[subject] = teachers[(i * len(subject_objs) + j) % len(teachers)]
+            SubjectTeacher.objects.create(teacher=course_teachers[subject], subject=subject, section=section)
         for day in days:
             for period in instruction_periods:
-                subject = random.choice(subject_objs)
-                # 80% chance it's the primary teacher, 20% it's another random teacher
-                teacher = primary_teacher if random.random() < 0.8 else random.choice(teachers)
-                
-                # Check for conflicts
-                conflict = ClassSchedule.objects.filter(teacher=teacher, day_of_week=day, period=period).exists()
-                if not conflict:
+                busy = set(ClassSchedule.objects.filter(day_of_week=day, period=period).values_list('teacher_id', flat=True))
+                free = [s for s in subject_objs if course_teachers[s].id not in busy]
+                if free:
+                    subject = random.choice(free)
                     ClassSchedule.objects.create(
-                        section=section,
-                        subject=subject,
-                        teacher=teacher,
-                        period=period,
-                        day_of_week=day,
-                        room_number=f"Room {section.id}"
+                        section=section, subject=subject, teacher=course_teachers[subject], period=period,
+                        day_of_week=day, room_number=f"Room {section.id}"
                     )
 
     print("✅ Seed completed successfully!")

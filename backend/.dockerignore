@@ -1,0 +1,15 @@
+# Secrets are given to the container at run time, never baked into the image.
+.env
+.env.*
+
+**/__pycache__
+*.pyc
+static/
+
+# Uploads belong to each school's media volume. logo.png is the built-in default.
+media/*
+!media/logo.png
+
+# Demo data scripts delete everything first; they have no place in production.
+seed.py
+seed_db.py

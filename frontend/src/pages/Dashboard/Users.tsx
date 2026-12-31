@@ -6,7 +6,10 @@ import Table from '../../components/ui/Table';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
 import Input from '../../components/ui/Input';
-import { Upload, Plus, Pencil, Trash2, KeyRound } from 'lucide-react';
+import LoadMore from '../../components/ui/LoadMore';
+import { usePagedList } from '../../hooks/usePagedList';
+import { errorMessage } from '../../utils/api';
+import { Upload, Plus, Pencil, Trash2, KeyRound, UserCheck, UserX, Download } from 'lucide-react';
 
 interface User {
   id: number;
@@ -16,6 +19,13 @@ interface User {
   last_name: string;
   role: string;
   phone_number?: string;
+  is_active: boolean;
+}
+
+interface UploadResult {
+  message?: string;
+  errors?: string[];
+  created?: { username: string; temporary_password: string }[];
 }
 
 const roleStyles: Record<string, string> = {
@@ -27,12 +37,11 @@ const roleStyles: Record<string, string> = {
 
 const Users: React.FC = () => {
   const { user: currentUser } = useAuth();
-  const [users, setUsers] = useState<User[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
-  const [uploadStatus, setUploadStatus] = useState<{message?: string, errors?: string[]}>({});
+  const [uploadStatus, setUploadStatus] = useState<UploadResult>({});
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -40,23 +49,14 @@ const Users: React.FC = () => {
   const [resetPasswordResult, setResetPasswordResult] = useState<{ username: string; password: string } | null>(null);
 
   const [newUser, setNewUser] = useState({
-    username: '', email: '', first_name: '', last_name: '', role: 'TEACHER', password: '', phone_number: ''
+    username: '', email: '', first_name: '', last_name: '', role: 'ADMIN', password: '', phone_number: ''
   });
 
   const debouncedSearch = useDebouncedValue(searchQuery, 300);
 
-  const fetchUsers = async (search = '') => {
-    try {
-      const response = await api.get(`/users/${search ? `?search=${encodeURIComponent(search)}` : ''}`);
-      setUsers(response.data);
-    } catch (error) {
-      console.error("Failed to fetch users", error);
-    }
-  };
-
-  useEffect(() => {
-    fetchUsers(debouncedSearch);
-  }, [debouncedSearch]);
+  const { items: users, count, isLoading, reload: fetchUsers, loadMore } = usePagedList<User>(
+    `/users/${debouncedSearch ? `?search=${encodeURIComponent(debouncedSearch)}` : ''}`
+  );
 
   useEffect(() => {
     if (isAddModalOpen && (newUser.first_name || newUser.last_name)) {
@@ -84,9 +84,9 @@ const Users: React.FC = () => {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       setUploadStatus(response.data);
-      fetchUsers(debouncedSearch);
+      fetchUsers();
     } catch (error: any) {
-      setUploadStatus({ errors: error.response?.data?.errors || [error.message] });
+      setUploadStatus({ errors: [errorMessage(error, 'The upload failed.')] });
     } finally {
       setIsUploading(false);
     }
@@ -95,7 +95,7 @@ const Users: React.FC = () => {
   const openAddModal = () => {
     setEditingId(null);
     setFormError('');
-    setNewUser({ username: '', email: '', first_name: '', last_name: '', role: 'TEACHER', password: '', phone_number: '' });
+    setNewUser({ username: '', email: '', first_name: '', last_name: '', role: 'ADMIN', password: '', phone_number: '' });
     setIsAddModalOpen(true);
   };
 
@@ -122,8 +122,8 @@ const Users: React.FC = () => {
       }
       setIsAddModalOpen(false);
       setEditingId(null);
-      setNewUser({ username: '', email: '', first_name: '', last_name: '', role: 'TEACHER', password: '', phone_number: '' });
-      fetchUsers(debouncedSearch);
+      setNewUser({ username: '', email: '', first_name: '', last_name: '', role: 'ADMIN', password: '', phone_number: '' });
+      fetchUsers();
     } catch (error: any) {
       const data = error.response?.data;
       if (data) {
@@ -138,12 +138,12 @@ const Users: React.FC = () => {
   };
 
   const handleDeleteUser = async (u: User) => {
-    if (!window.confirm(`Delete ${u.first_name} ${u.last_name} (${u.username})? This also removes all their related records (profile, grades, attendance, etc.) and cannot be undone.`)) return;
+    if (!window.confirm(`Delete ${u.first_name} ${u.last_name} (${u.username})? This can't be undone. An account with grades, attendance or invoices can't be deleted; deactivate it instead.`)) return;
     try {
       await api.delete(`/users/${u.id}/`);
-      fetchUsers(debouncedSearch);
+      fetchUsers();
     } catch (error: any) {
-      alert(error.response?.data?.detail || 'Failed to delete user.');
+      alert(errorMessage(error, 'Failed to delete user.'));
     }
   };
 
@@ -155,6 +155,27 @@ const Users: React.FC = () => {
     } catch (error) {
       alert('Failed to reset password.');
     }
+  };
+
+  const handleSetActive = async (u: User) => {
+    if (u.is_active && !window.confirm(`Deactivate ${u.username}? They are signed out and can't sign in until you activate them again. Their records are kept.`)) return;
+    try {
+      await api.post(`/users/${u.id}/${u.is_active ? 'deactivate' : 'activate'}/`);
+      fetchUsers();
+    } catch (error) {
+      alert(errorMessage(error, 'Failed to update the account.'));
+    }
+  };
+
+  // The passwords are shown once and stored nowhere, so let them be saved.
+  const downloadPasswords = () => {
+    const rows = (uploadStatus.created ?? []).map((c) => `${c.username},${c.temporary_password}`);
+    const url = URL.createObjectURL(new Blob([['username,temporary_password', ...rows].join('\n')], { type: 'text/csv' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'temporary_passwords.csv';
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const getRoleBadge = (role: string) => {
@@ -171,14 +192,14 @@ const Users: React.FC = () => {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Users</h1>
-          <p className="text-sm text-muted-foreground">{users.length} total users</p>
+          <p className="text-sm text-muted-foreground">{count} {debouncedSearch ? 'matching' : 'total'} users</p>
         </div>
         <div className="flex gap-2">
           <Button variant="ghost" onClick={() => setIsBulkModalOpen(true)}>
             <Upload size={16} /> Bulk Upload
           </Button>
           <Button variant="primary" onClick={openAddModal}>
-            <Plus size={16} /> Add User
+            <Plus size={16} /> Add Administrator
           </Button>
         </div>
       </div>
@@ -197,7 +218,7 @@ const Users: React.FC = () => {
             <td className="p-4 font-medium">{u.username}</td>
             <td className="p-4">{u.first_name} {u.last_name}</td>
             <td className="p-4 text-muted-foreground">{u.email}</td>
-            <td className="p-4">{getRoleBadge(u.role)}</td>
+            <td className="p-4">{getRoleBadge(u.role)}{!u.is_active && <span className="ml-2 text-xs text-muted-foreground">Deactivated</span>}</td>
             <td className="p-4 text-right">
               <div className="flex justify-end gap-1">
                 <Button variant="ghost" className="px-2" title="Edit" onClick={() => openEditModal(u)}>
@@ -206,6 +227,11 @@ const Users: React.FC = () => {
                 <Button variant="ghost" className="px-2" title="Reset Password" onClick={() => handleResetPassword(u)}>
                   <KeyRound size={14} />
                 </Button>
+                {currentUser?.user_id !== u.id && (
+                  <Button variant="ghost" className="px-2" title={u.is_active ? 'Deactivate' : 'Activate'} onClick={() => handleSetActive(u)}>
+                    {u.is_active ? <UserX size={14} /> : <UserCheck size={14} />}
+                  </Button>
+                )}
                 {currentUser?.user_id !== u.id && (
                   <Button variant="ghost" className="px-2 text-destructive hover:bg-destructive/10" title="Delete" onClick={() => handleDeleteUser(u)}>
                     <Trash2 size={14} />
@@ -223,6 +249,7 @@ const Users: React.FC = () => {
           </tr>
         )}
       </Table>
+      <LoadMore shown={users.length} count={count} isLoading={isLoading} onLoadMore={loadMore} />
 
       {/* Bulk Upload Modal */}
       <Modal isOpen={isBulkModalOpen} onClose={() => { setIsBulkModalOpen(false); setUploadStatus({}); setFile(null); }} title="Bulk Upload Users">
@@ -237,6 +264,15 @@ const Users: React.FC = () => {
           {uploadStatus.message && (
             <div className="p-3 text-sm border rounded-md bg-success/10 text-success border-success/20">✓ {uploadStatus.message}</div>
           )}
+          {uploadStatus.created && uploadStatus.created.length > 0 && (
+            <div className="p-3 mt-3 text-sm border rounded-md bg-primary/10 border-primary/20">
+              <p className="mb-2"><strong>Save these temporary passwords now.</strong> They can't be shown again. Each person sets their own at first login.</p>
+              <div className="mb-3 overflow-y-auto font-mono text-xs max-h-40">
+                {uploadStatus.created.map((c) => <div key={c.username}>{c.username} · {c.temporary_password}</div>)}
+              </div>
+              <Button size="sm" variant="outline" onClick={downloadPasswords}><Download size={14} /> Download as CSV</Button>
+            </div>
+          )}
           {uploadStatus.errors && uploadStatus.errors.length > 0 && (
             <div className="p-3 overflow-y-auto text-sm border rounded-md max-h-32 bg-destructive/10 text-destructive border-destructive/20">
               <ul className="pl-4 list-disc">{uploadStatus.errors.map((err, i) => <li key={i}>{err}</li>)}</ul>
@@ -250,7 +286,7 @@ const Users: React.FC = () => {
       </Modal>
 
       {/* Add / Edit User Modal */}
-      <Modal isOpen={isAddModalOpen} onClose={() => { setIsAddModalOpen(false); setFormError(''); }} title={editingId ? 'Edit User' : 'Add New User'}>
+      <Modal isOpen={isAddModalOpen} onClose={() => { setIsAddModalOpen(false); setFormError(''); }} title={editingId ? 'Edit User' : 'Add Administrator'}>
         {formError && (
           <div className="p-3 mb-4 text-sm border rounded-md bg-destructive/10 text-destructive border-destructive/20">{formError}</div>
         )}
@@ -272,10 +308,15 @@ const Users: React.FC = () => {
               value={newUser.role}
               onChange={(e) => setNewUser({...newUser, role: e.target.value})}
             >
-              <option value="TEACHER">Teacher</option>
               <option value="ADMIN">Admin</option>
+              {editingId && <option value="TEACHER">Teacher</option>}
+              {editingId && <option value="PARENT">Parent</option>}
+              {editingId && <option value="STUDENT">Student</option>}
             </select>
           </div>
+          {!editingId && (
+            <p className="text-xs text-muted-foreground">Teachers are registered on the Teachers page, and students with their parents on the Students page.</p>
+          )}
           {editingId && (
             <p className="text-xs text-muted-foreground -mt-2">To change this user's password, use the reset-password action instead.</p>
           )}

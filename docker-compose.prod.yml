@@ -61,6 +61,17 @@ services:
       redis:
         condition: service_healthy
 
+  # Once a day, reminds guardians about unpaid invoices - only if the school
+  # turned on automatic reminders in Settings.
+  reminders:
+    build: ./backend
+    restart: unless-stopped
+    entrypoint: ["sh", "-c", "sleep 60; while true; do python manage.py send_fee_reminders || true; sleep 86400; done"]
+    env_file:
+      - ./.env.production
+    depends_on:
+      - backend
+
   frontend:
     build:
       context: ./frontend
@@ -98,6 +109,14 @@ services:
     volumes:
       - ./backend/scripts:/scripts:ro
       - db_backups:/backups
+      # Writable, because restore.sh puts the uploaded files back.
+      - media_data:/media
+    # Unhealthy when the last successful backup is over an hour late.
+    healthcheck:
+      test: ["CMD-SHELL", "find /backups/.last_success -mmin -$$(( $${BACKUP_INTERVAL_SECONDS:-86400} / 60 + 60 )) | grep -q ."]
+      interval: 5m
+      timeout: 10s
+      start_period: 2m
     depends_on:
       db:
         condition: service_healthy

@@ -3,16 +3,21 @@ import io
 import secrets
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
+from django.db import transaction
 from django.db.models import Q
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from core.mixins import ProtectedDestroyMixin
 from core.permissions import IsAdmin
+from academics.teachers import check_can_delete
 from audit.models import AuditLog
 from .models import User
-from .serializers import UserSerializer, CreateUserSerializer
+from .serializers import CreateUserSerializer, CustomTokenObtainPairSerializer, UserSerializer
+from .services import ensure_profile_exists
 
 
 class BulkUploadThrottle(UserRateThrottle):
@@ -23,7 +28,8 @@ class PasswordChangeThrottle(UserRateThrottle):
     scope = 'password_change'
 
 
-class UserViewSet(viewsets.ModelViewSet):
+class UserViewSet(ProtectedDestroyMixin, viewsets.ModelViewSet):
+    protected_hint = 'Deactivate the account (or withdraw the student) instead, which keeps their history.'
     queryset = User.objects.all()
     serializer_class = UserSerializer
     permission_classes = [IsAdmin]
@@ -57,30 +63,54 @@ class UserViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         user = serializer.save()
-        self._ensure_profile_exists(user)
+        ensure_profile_exists(user)
 
     def perform_update(self, serializer):
         old_role = serializer.instance.role
+        new_role = serializer.validated_data.get('role', old_role)
+        if serializer.instance == self.request.user and new_role != old_role:
+            raise ValidationError({'role': "You can't change your own role."})
         user = serializer.save()
+        ensure_profile_exists(user)
         if user.role != old_role:
             AuditLog.objects.log(
                 self.request.user, 'user.role_change', object_repr=str(user),
                 target_user_id=user.id, old_role=old_role, new_role=user.role
             )
 
+    @transaction.atomic
     def perform_destroy(self, instance):
+        if instance == self.request.user:
+            raise ValidationError({'error': "You can't delete your own account."})
+        if instance.role == 'TEACHER':
+            check_can_delete(instance)
         AuditLog.objects.log(
             self.request.user, 'user.delete', object_repr=str(instance),
             target_user_id=instance.id, target_username=instance.username, target_role=instance.role
         )
         instance.delete()
 
-    def _ensure_profile_exists(self, user):
-        from sis.models import StudentProfile, GuardianProfile
-        if user.role == 'STUDENT':
-            StudentProfile.objects.get_or_create(user=user)
-        elif user.role == 'PARENT':
-            GuardianProfile.objects.get_or_create(user=user)
+    def _set_active(self, request, is_active):
+        user = self.get_object()
+        if user == request.user:
+            return Response({"error": "You can't deactivate your own account."}, status=status.HTTP_400_BAD_REQUEST)
+        user.is_active = is_active
+        user.save(update_fields=['is_active'])
+        AuditLog.objects.log(
+            request.user, 'user.activate' if is_active else 'user.deactivate',
+            object_repr=str(user), target_user_id=user.id
+        )
+        return Response(UserSerializer(user).data)
+
+    @action(detail=True, methods=['post'])
+    def deactivate(self, request, pk=None):
+        """Blocks sign-in immediately (tokens already issued stop working
+        too) while keeping every record the person has."""
+        return self._set_active(request, False)
+
+    @action(detail=True, methods=['post'])
+    def activate(self, request, pk=None):
+        return self._set_active(request, True)
 
     @action(detail=False, methods=['post'], throttle_classes=[BulkUploadThrottle])
     def bulk_upload(self, request):
@@ -95,47 +125,58 @@ class UserViewSet(viewsets.ModelViewSet):
         if file.size > MAX_UPLOAD_BYTES:
             return Response({"error": "File is too large (max 2MB)."}, status=status.HTTP_400_BAD_REQUEST)
 
-        decoded_file = file.read().decode('utf-8')
-        io_string = io.StringIO(decoded_file)
-        reader = csv.DictReader(io_string)
+        try:
+            # utf-8-sig also accepts the invisible marker Excel puts at the
+            # start of a "CSV UTF-8" file, which otherwise ends up inside the
+            # first column's name.
+            decoded_file = file.read().decode('utf-8-sig')
+        except UnicodeDecodeError:
+            return Response(
+                {"error": "The file isn't UTF-8 text. In Excel, save it as 'CSV UTF-8 (Comma delimited)'."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        reader = csv.DictReader(io.StringIO(decoded_file))
+        missing = {'username', 'email'} - {(name or '').strip() for name in reader.fieldnames or []}
+        if missing:
+            return Response(
+                {"error": f"Missing column(s): {', '.join(sorted(missing))}. The first row must contain the column names."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         created = []
         errors = []
 
         for row_index, row in enumerate(reader, start=1):
-            username = row.get('username')
-            email = row.get('email')
-            first_name = row.get('first_name', '')
-            last_name = row.get('last_name', '')
-            role = row.get('role', 'STUDENT').upper()
-            phone_number = row.get('phone_number', '')
-
+            # A short row leaves its missing columns as None.
+            values = {(key or '').strip(): (value or '').strip() for key, value in row.items() if isinstance(value, (str, type(None)))}
+            username, email = values.get('username'), values.get('email')
             if not username or not email:
                 errors.append(f"Row {row_index}: Missing username or email.")
                 continue
 
-            if User.objects.filter(username=username).exists():
-                errors.append(f"Row {row_index}: Username {username} already exists.")
-                continue
-
+            # Random per-user password, not a guessable "username123!"
+            # pattern. The user must change it on first login.
+            temp_password = secrets.token_urlsafe(9)
+            user = User(
+                username=username,
+                email=email,
+                first_name=values.get('first_name', ''),
+                last_name=values.get('last_name', ''),
+                role=(values.get('role') or 'STUDENT').upper(),
+                phone_number=values.get('phone_number') or None,
+                password=make_password(temp_password),
+                must_change_password=True,
+            )
             try:
-                # Random per-user password, not a guessable "username123!"
-                # pattern. The user must change it on first login.
-                temp_password = secrets.token_urlsafe(9)
-                user = User.objects.create(
-                    username=username,
-                    email=email,
-                    first_name=first_name,
-                    last_name=last_name,
-                    role=role,
-                    phone_number=phone_number,
-                    password=make_password(temp_password),
-                    must_change_password=True,
-                )
-                self._ensure_profile_exists(user)
-                created.append({"username": username, "temporary_password": temp_password})
-            except Exception as e:
-                errors.append(f"Row {row_index}: Error creating user - {str(e)}")
+                # Checks the role, email format and duplicate usernames.
+                user.full_clean()
+            except DjangoValidationError as e:
+                errors.append(f"Row {row_index} ({username}): {' '.join(e.messages)}")
+                continue
+            with transaction.atomic():
+                user.save()
+                ensure_profile_exists(user)
+            created.append({"username": username, "temporary_password": temp_password})
 
         if created:
             AuditLog.objects.log(
@@ -162,6 +203,9 @@ class UserViewSet(viewsets.ModelViewSet):
         if not user.check_password(old_password):
             return Response({"error": "Incorrect old password."}, status=status.HTTP_400_BAD_REQUEST)
 
+        if new_password == old_password:
+            return Response({"error": "Choose a password you haven't been using."}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             validate_password(new_password, user=user)
         except DjangoValidationError as e:
@@ -170,7 +214,14 @@ class UserViewSet(viewsets.ModelViewSet):
         user.set_password(new_password)
         user.must_change_password = False
         user.save()
-        return Response({"message": "Password updated successfully."})
+        # The old tokens still say "must change password", and refreshing them
+        # copies that along - so hand out new ones.
+        refresh = CustomTokenObtainPairSerializer.get_token(user)
+        return Response({
+            "message": "Password updated successfully.",
+            "access": str(refresh.access_token),
+            "refresh": str(refresh),
+        })
 
     @action(detail=True, methods=['post'])
     def reset_password(self, request, pk=None):

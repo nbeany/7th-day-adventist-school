@@ -1,256 +1,184 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
 import { useAuth } from '../../context/AuthContext';
+import Alert, { type Message } from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
+import Select from '../../components/ui/Select';
 import Table from '../../components/ui/Table';
 import { FileText, Archive, Download } from 'lucide-react';
+import { defaultTermId, downloadFile, errorMessage, fullName } from '../../utils/api';
+
+const letterColor = (letter: string) => {
+  if (letter.startsWith('A')) return 'bg-green-500/10 text-green-700';
+  if (letter.startsWith('B')) return 'bg-primary/10 text-primary';
+  if (letter.startsWith('C')) return 'bg-yellow-500/10 text-yellow-700';
+  return 'bg-red-500/10 text-red-700';
+};
 
 const ReportCards: React.FC = () => {
   const { user } = useAuth();
-  const canBatchGenerate = user?.role === 'ADMIN' || user?.role === 'TEACHER';
+  const isStaff = user?.role === 'ADMIN' || user?.role === 'TEACHER';
 
   const [students, setStudents] = useState<any[]>([]);
   const [terms, setTerms] = useState<any[]>([]);
   const [sections, setSections] = useState<any[]>([]);
-  const [selectedStudent, setSelectedStudent] = useState('');
-  const [selectedTerm, setSelectedTerm] = useState('');
-  const [termGrades, setTermGrades] = useState<any[]>([]);
-  const [summary, setSummary] = useState<any>(null);
+  const [section, setSection] = useState('');
+  const [student, setStudent] = useState('');
+  const [term, setTerm] = useState('');
+  const [result, setResult] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
-
-  const [batchSection, setBatchSection] = useState('');
-  const [batchTerm, setBatchTerm] = useState('');
-  const [isBatchDownloading, setIsBatchDownloading] = useState(false);
-  const [batchError, setBatchError] = useState('');
+  const [busy, setBusy] = useState('');
+  const [message, setMessage] = useState<Message | null>(null);
 
   useEffect(() => {
-    const fetchDropdowns = async () => {
-      try {
-        const [studRes, termRes, secRes] = await Promise.all([
-          api.get('/students/?page_size=1000'),
-          api.get('/terms/'),
-          api.get('/sections/')
-        ]);
-        setStudents(studRes.data);
+    const requests = [api.get('/terms/'), isStaff ? api.get('/sections/?page_size=1000') : api.get('/students/')];
+    Promise.all(requests)
+      .then(([termRes, res]) => {
         setTerms(termRes.data);
-        setSections(secRes.data);
-      } catch (error) {
-        console.error(error);
-      }
-    };
-    fetchDropdowns();
-  }, []);
-
-  const handleBatchDownload = async () => {
-    if (!batchSection || !batchTerm) return;
-    setIsBatchDownloading(true);
-    setBatchError('');
-    try {
-      const response = await api.get(
-        `/term-grades/generate_section_report_cards/?section_id=${batchSection}&term_id=${batchTerm}`,
-        { responseType: 'blob' }
-      );
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `report_cards_section_${batchSection}_term_${batchTerm}.zip`);
-      document.body.appendChild(link);
-      link.click();
-      if (link.parentNode) link.parentNode.removeChild(link);
-    } catch (error: any) {
-      if (error.response?.data instanceof Blob) {
-        const text = await error.response.data.text();
-        try {
-          setBatchError(JSON.parse(text).error || 'Failed to generate report cards.');
-        } catch {
-          setBatchError('Failed to generate report cards.');
+        setTerm(defaultTermId(termRes.data));
+        if (isStaff) {
+          setSections(res.data);
+          setSection(res.data[0]?.id.toString() ?? '');
+        } else {
+          setStudents(res.data.map((s: any) => ({ id: s.id, name: fullName(s.user) })));
+          setStudent(res.data[0]?.id.toString() ?? '');
         }
-      } else {
-        setBatchError('Failed to generate report cards.');
-      }
-    } finally {
-      setIsBatchDownloading(false);
-    }
-  };
+      })
+      .catch((error) => console.error(error));
+  }, [isStaff]);
 
-  const handleExportCSV = async () => {
-    if (!batchSection || !batchTerm) return;
-    try {
-      const response = await api.get(
-        `/term-grades/export/?section=${batchSection}&term=${batchTerm}`,
-        { responseType: 'blob' }
-      );
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `term_grades_section_${batchSection}_term_${batchTerm}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      if (link.parentNode) link.parentNode.removeChild(link);
-    } catch (error) {
-      console.error('Failed to export grades', error);
-    }
-  };
-
-  const fetchTermGrades = async () => {
-    if (!selectedStudent || !selectedTerm) return;
-    setIsLoading(true);
-    try {
-      const [gradesRes, summaryRes] = await Promise.all([
-        api.get(`/term-grades/?student=${selectedStudent}&term=${selectedTerm}`),
-        api.get(`/term-grades/summary/?student_id=${selectedStudent}&term_id=${selectedTerm}`)
-      ]);
-      setTermGrades(gradesRes.data);
-      setSummary(summaryRes.data);
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  // Staff pick a class first, so only that class's students are loaded.
+  useEffect(() => {
+    if (!isStaff || !section || !term) return;
+    let isCurrent = true;
+    setStudent('');
+    api.get(`/student-enrollments/?section=${section}&term=${term}&roster=true&page_size=1000`)
+      .then((res) => isCurrent && setStudents(res.data.map((e: any) => ({ id: e.student, name: e.student_name }))))
+      .catch((error) => console.error(error));
+    return () => { isCurrent = false; };
+  }, [isStaff, section, term]);
 
   useEffect(() => {
-    if (selectedStudent && selectedTerm) {
-      fetchTermGrades();
-    }
-  }, [selectedStudent, selectedTerm]);
+    setResult(null);
+    setMessage(null);
+    const academicYear = terms.find((t) => t.id.toString() === term)?.academic_year;
+    if (!student || !term || !academicYear) return;
+    let isCurrent = true;
+    setIsLoading(true);
+    Promise.all([
+      api.get(`/term-grades/?student=${student}&term=${term}`),
+      api.get(`/term-grades/summary/?student_id=${student}&term_id=${term}`),
+      api.get(`/term-grades/yearly/?student_id=${student}&academic_year_id=${academicYear}`),
+    ])
+      .then(([grades, summary, yearly]) => {
+        if (isCurrent) setResult({ grades: grades.data, summary: summary.data, yearly: yearly.data });
+      })
+      .catch((error) => isCurrent && setMessage({ kind: 'error', text: errorMessage(error, 'Failed to load results.') }))
+      .finally(() => isCurrent && setIsLoading(false));
+    return () => { isCurrent = false; };
+  }, [student, term, terms]);
 
-  const getLetterColor = (letter: string) => {
-    if (letter.startsWith('A')) return 'bg-success/10 text-success';
-    if (letter.startsWith('B')) return 'bg-primary/10 text-primary';
-    if (letter.startsWith('C')) return 'bg-warning/10 text-warning';
-    return 'bg-destructive/10 text-destructive';
-  };
-
-  const handleDownloadPDF = async () => {
+  const download = async (name: string, url: string, filename: string) => {
+    setBusy(name);
+    setMessage(null);
     try {
-      const response = await api.get(`/term-grades/generate_report_card/?student_id=${selectedStudent}&term_id=${selectedTerm}`, {
-        responseType: 'blob'
-      });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `report_card.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      if (link.parentNode) link.parentNode.removeChild(link);
+      await downloadFile(url, filename);
     } catch (error) {
-      console.error('Failed to download report card', error);
+      setMessage({ kind: 'error', text: errorMessage(error, 'The download failed.') });
+    } finally {
+      setBusy('');
     }
   };
+
+  const hasResults = result?.grades.length > 0;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Report Cards</h1>
-          <p className="text-sm text-muted-foreground">View aggregated term grades per student.</p>
+          <p className="text-sm text-muted-foreground">Term results per student.</p>
         </div>
-        {termGrades.length > 0 && selectedStudent && selectedTerm && (
-          <Button 
-            variant="primary" 
-            onClick={handleDownloadPDF}
-          >
-            <FileText size={16} className="mr-2" /> Download PDF
+        {hasResults && (
+          <Button isLoading={busy === 'pdf'} onClick={() => download('pdf', `/term-grades/generate_report_card/?student_id=${student}&term_id=${term}`, 'report_card.pdf')}>
+            <FileText size={16} /> Download PDF
           </Button>
         )}
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-end gap-4 p-4 border rounded-lg bg-card shadow-sm">
-        <div className="flex flex-col gap-1.5 w-64">
-          <label className="text-xs font-medium text-muted-foreground">Student</label>
-          <select className="w-full px-3 py-2 text-sm bg-input border rounded-md border-border text-foreground" value={selectedStudent} onChange={(e) => setSelectedStudent(e.target.value)}>
+      <div className="p-4 space-y-4 border rounded-lg bg-card">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Select label="Term" value={term} onChange={(e) => setTerm(e.target.value)}>
+            {terms.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </Select>
+          {isStaff && (
+            <Select label="Class" value={section} onChange={(e) => setSection(e.target.value)}>
+              {sections.length === 0 && <option value="">No sections assigned</option>}
+              {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </Select>
+          )}
+          <Select label="Student" value={student} onChange={(e) => setStudent(e.target.value)}>
             <option value="">Select a student...</option>
-            {students.map(s => (
-              <option key={s.id} value={s.id}>{s.user.first_name} {s.user.last_name} ({s.user.username})</option>
-            ))}
-          </select>
+            {students.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select>
         </div>
-        <div className="flex flex-col gap-1.5 w-48">
-          <label className="text-xs font-medium text-muted-foreground">Term</label>
-          <select className="w-full px-3 py-2 text-sm bg-input border rounded-md border-border text-foreground" value={selectedTerm} onChange={(e) => setSelectedTerm(e.target.value)}>
-            <option value="">Select a term...</option>
-            {terms.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-        </div>
+        {isStaff && (
+          <div className="flex flex-wrap items-center gap-2 pt-4 border-t">
+            <span className="mr-2 text-sm text-muted-foreground">Whole class:</span>
+            <Button variant="outline" size="sm" disabled={!section || !term} isLoading={busy === 'zip'}
+              onClick={() => download('zip', `/term-grades/generate_section_report_cards/?section_id=${section}&term_id=${term}`, `report_cards_section_${section}.zip`)}>
+              <Archive size={14} /> All report cards (.zip)
+            </Button>
+            <Button variant="outline" size="sm" disabled={!section || !term} isLoading={busy === 'csv'}
+              onClick={() => download('csv', `/term-grades/export/?section=${section}&term=${term}`, `term_grades_section_${section}.csv`)}>
+              <Download size={14} /> Export CSV
+            </Button>
+          </div>
+        )}
       </div>
 
-      {/* Batch download for a whole class */}
-      {canBatchGenerate && (
-        <div className="flex flex-wrap items-end gap-4 p-4 border rounded-lg bg-card shadow-sm">
-          <div className="flex flex-col gap-1.5 w-64">
-            <label className="text-xs font-medium text-muted-foreground">Generate for a Whole Class</label>
-            <select className="w-full px-3 py-2 text-sm bg-input border rounded-md border-border text-foreground" value={batchSection} onChange={(e) => setBatchSection(e.target.value)}>
-              <option value="">Select a class...</option>
-              {sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-          </div>
-          <div className="flex flex-col gap-1.5 w-48">
-            <label className="text-xs font-medium text-muted-foreground">Term</label>
-            <select className="w-full px-3 py-2 text-sm bg-input border rounded-md border-border text-foreground" value={batchTerm} onChange={(e) => setBatchTerm(e.target.value)}>
-              <option value="">Select a term...</option>
-              {terms.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          </div>
-          <Button variant="outline" onClick={handleBatchDownload} isLoading={isBatchDownloading} disabled={!batchSection || !batchTerm}>
-            <Archive size={16} className="mr-2" /> Download All (.zip)
-          </Button>
-          <Button variant="outline" onClick={handleExportCSV} disabled={!batchSection || !batchTerm}>
-            <Download size={16} className="mr-2" /> Export CSV
-          </Button>
-          {batchError && <p className="text-sm text-destructive w-full">{batchError}</p>}
-        </div>
-      )}
+      <Alert message={message} />
 
-      {/* Summary Card */}
-      {termGrades.length > 0 && summary && (
-        <div className="p-4 border rounded-lg bg-card shadow-sm flex items-center justify-between">
-          <div className="flex gap-12">
-            <div>
-              <p className="text-sm font-medium text-muted-foreground">Overall Average</p>
-              <p className="text-3xl font-bold">{summary.overall_average ? `${summary.overall_average}%` : '—'}</p>
-            </div>
-            <div>
-              <p className="text-sm font-medium text-muted-foreground">Class Rank</p>
-              <p className="text-3xl font-bold">{summary.rank ? `${summary.rank} / ${summary.total_students}` : '—'}</p>
-            </div>
-          </div>
-          <div className="text-right">
-            <p className="text-sm font-medium text-muted-foreground">Subjects</p>
-            <p className="text-3xl font-bold">{termGrades.length}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Grades Table */}
       {isLoading ? (
-        <div className="p-8 text-center text-muted-foreground">Loading grades...</div>
-      ) : termGrades.length > 0 ? (
-        <Table columns={['Subject', 'Score (%)', 'Letter Grade', 'Teacher Comment']}>
-          {termGrades.map((tg) => (
-            <tr key={tg.id} className="transition-colors hover:bg-muted/50">
-              <td className="p-4 font-medium">{tg.subject_name}</td>
-              <td className="p-4 font-semibold">{tg.final_score}%</td>
-              <td className="p-4">
-                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${getLetterColor(tg.letter_grade)}`}>
-                  {tg.letter_grade}
-                </span>
-              </td>
-              <td className="p-4 text-muted-foreground">{tg.teacher_comment || '—'}</td>
-            </tr>
-          ))}
-        </Table>
-      ) : selectedStudent && selectedTerm ? (
-        <div className="p-12 text-center border rounded-lg bg-card shadow-sm text-muted-foreground">
-          <FileText size={48} className="mx-auto mb-4 opacity-20" />
-          <p>No term grades found.</p>
-          <p className="text-sm">Go to the Gradebook to enter grades and compute term averages.</p>
-        </div>
-      ) : (
-        <div className="p-12 text-center border rounded-lg bg-card shadow-sm text-muted-foreground">
-          <FileText size={48} className="mx-auto mb-4 opacity-20" />
-          <p>Select a student and term above to view their report card.</p>
+        <div className="p-8 text-center text-muted-foreground">Loading results...</div>
+      ) : hasResults ? (
+        <>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="p-4 border rounded-lg bg-card">
+              <p className="text-sm text-muted-foreground">Term average</p>
+              <p className="text-2xl font-bold">{result.summary.overall_display}</p>
+            </div>
+            <div className="p-4 border rounded-lg bg-card">
+              <p className="text-sm text-muted-foreground">Class rank</p>
+              <p className="text-2xl font-bold">{result.summary.rank ? `${result.summary.rank} / ${result.summary.total_students}` : '—'}</p>
+            </div>
+            <div className="p-4 border rounded-lg bg-card">
+              <p className="text-sm text-muted-foreground">Year {result.yearly.academic_year}</p>
+              <p className="text-2xl font-bold">{result.yearly.display ?? 'In progress'}</p>
+              <p className="text-xs text-muted-foreground">
+                {result.yearly.decision ?? result.yearly.terms.map((t: any) => `${t.term_name}: ${t.display ?? '—'}`).join(' · ')}
+              </p>
+            </div>
+          </div>
+          <Table columns={['Subject', 'Score', 'Letter Grade', 'Teacher Remark']}>
+            {result.grades.map((g: any) => (
+              <tr key={g.id}>
+                <td className="p-4 font-medium">{g.subject_name}</td>
+                <td className="p-4 whitespace-nowrap">{g.display_score}</td>
+                <td className="p-4"><span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${letterColor(g.letter_grade)}`}>{g.letter_grade}</span></td>
+                <td className="p-4 text-muted-foreground">{g.teacher_comment || '—'}</td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      ) : !message && (
+        <div className="p-12 text-center border border-dashed rounded-lg text-muted-foreground">
+          <FileText size={48} className="mx-auto mb-4 opacity-50" />
+          <p>
+            {!student ? 'Select a student to see their results.'
+              : result && !result.summary.published ? 'The school has not published these results yet.'
+              : 'No results for this term yet.'}
+          </p>
         </div>
       )}
     </div>

@@ -1,215 +1,294 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
+import { useAuth } from '../../context/AuthContext';
+import Alert, { type Message } from '../../components/ui/Alert';
 import Button from '../../components/ui/Button';
-import Table from '../../components/ui/Table';
-import Modal from '../../components/ui/Modal';
 import Input from '../../components/ui/Input';
-import { DollarSign, Send, FileText, Download } from 'lucide-react';
+import LoadMore from '../../components/ui/LoadMore';
+import Modal from '../../components/ui/Modal';
+import Select from '../../components/ui/Select';
+import Table from '../../components/ui/Table';
+import { usePagedList } from '../../hooks/usePagedList';
+import { downloadFile, errorMessage, money } from '../../utils/api';
+import { Ban, Bell, Download, FileText, Pencil, Receipt, Trash2 } from 'lucide-react';
+
+const STATUS_COLORS: Record<string, string> = {
+  PAID: 'bg-green-500/10 text-green-700',
+  PARTIAL: 'bg-yellow-500/10 text-yellow-700',
+  UNPAID: 'bg-red-500/10 text-red-700',
+};
+const METHODS = [['CASH', 'Cash'], ['BANK_TRANSFER', 'Bank Transfer'], ['CHEQUE', 'Cheque']];
+const EMPTY_PAYMENT = { amount: '', payment_method: 'CASH', reference_number: '', notes: '' };
+
+const invoiceNumber = (id: number) => `INV-${id.toString().padStart(4, '0')}`;
+const balanceOf = (invoice: any) => Number(invoice.total_amount) - Number(invoice.amount_paid);
 
 const Invoices: React.FC = () => {
-  const [invoices, setInvoices] = useState<any[]>([]);
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const [terms, setTerms] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [message, setMessage] = useState('');
+  const [term, setTerm] = useState('');
+  const [status, setStatus] = useState('');
+  const query = new URLSearchParams({ ...(term && { term }), ...(status && { status }) }).toString();
+  const { items: invoices, count, isLoading, reload, loadMore } = usePagedList(`/invoices/${query && `?${query}`}`);
 
-  const [isGenerateModalOpen, setIsGenerateModalOpen] = useState(false);
-  const [generateData, setGenerateData] = useState({ term_id: '', due_date: '' });
-
-  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
-  const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
-  const [paymentData, setPaymentData] = useState({ amount: '', payment_method: 'CASH', reference_number: '', notes: '' });
+  const [message, setMessage] = useState<Message | null>(null);
+  const [modalMessage, setModalMessage] = useState<Message | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [generateData, setGenerateData] = useState<any>(null);
+  const [openInvoice, setOpenInvoice] = useState<any>(null);
+  const [payment, setPayment] = useState(EMPTY_PAYMENT);
+  const [editing, setEditing] = useState<any>(null);
 
   useEffect(() => {
-    const fetchInit = async () => {
-      try {
-        const termRes = await api.get('/terms/');
-        setTerms(termRes.data);
-        fetchInvoices();
-      } catch (error) {
-        console.error(error);
-      }
-    };
-    fetchInit();
+    api.get('/terms/').then((res) => setTerms(res.data)).catch((error) => console.error(error));
   }, []);
 
-  const fetchInvoices = async () => {
-    setIsLoading(true);
+  /** Runs one action, reporting inside whichever modal is open. */
+  const run = async (work: () => Promise<string | void>, fallback: string, report = setMessage) => {
+    setIsBusy(true);
+    report(null);
     try {
-      const res = await api.get('/invoices/');
-      setInvoices(res.data);
+      const text = await work();
+      if (text) report({ kind: 'success', text });
+      return true;
     } catch (error) {
-      console.error(error);
+      report({ kind: 'error', text: errorMessage(error, fallback) });
+      return false;
     } finally {
-      setIsLoading(false);
+      setIsBusy(false);
     }
   };
 
-  const handleGenerateInvoices = async () => {
-    if (!generateData.term_id || !generateData.due_date) return;
-    setIsLoading(true);
-    setMessage('');
-    try {
+  const open = (invoice: any) => {
+    setOpenInvoice(invoice);
+    setPayment({ ...EMPTY_PAYMENT, amount: balanceOf(invoice) > 0 ? balanceOf(invoice).toFixed(2) : '' });
+    setEditing(null);
+    setModalMessage(null);
+  };
+
+  const refreshOpen = async () => {
+    const invoice = (await api.get(`/invoices/${openInvoice.id}/`)).data;
+    open(invoice);
+    reload();
+  };
+
+  const generate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const done = await run(async () => {
       const res = await api.post('/invoices/generate_term_invoices/', generateData);
-      setMessage(res.data.message);
-      setIsGenerateModalOpen(false);
-      fetchInvoices();
-    } catch (error: any) {
-      setMessage(error.response?.data?.error || 'Failed to generate invoices.');
-    } finally {
-      setIsLoading(false);
-    }
+      reload();
+      setMessage({ kind: 'success', text: res.data.message });
+    }, 'Failed to generate invoices.', setModalMessage);
+    if (done) setGenerateData(null);
   };
 
-  const handleRecordPayment = async () => {
-    if (!selectedInvoice || !paymentData.amount) return;
-    setIsLoading(true);
-    try {
-      await api.post('/payments/', {
-        invoice: selectedInvoice.id,
-        amount: parseFloat(paymentData.amount),
-        payment_method: paymentData.payment_method,
-        reference_number: paymentData.reference_number,
-        notes: paymentData.notes
+  const recordPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    run(async () => {
+      await api.post('/payments/', { invoice: openInvoice.id, ...payment });
+      await refreshOpen();
+      return 'Payment recorded.';
+    }, 'Failed to record the payment.', setModalMessage);
+  };
+
+  const saveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    run(async () => {
+      await api.patch(`/payments/${editing.id}/`, {
+        payment_method: editing.payment_method, reference_number: editing.reference_number, notes: editing.notes,
       });
-      setIsPaymentModalOpen(false);
-      setPaymentData({ amount: '', payment_method: 'CASH', reference_number: '', notes: '' });
-      fetchInvoices();
-    } catch (error) {
-      console.error(error);
-    } finally {
-      setIsLoading(false);
+      await refreshOpen();
+      return 'Payment updated.';
+    }, 'Failed to update the payment.', setModalMessage);
+  };
+
+  const voidPayment = (p: any) => {
+    const reason = window.prompt(`Void ${money(p.amount)} (${p.receipt_number})? It stays on record but no longer counts.\n\nReason:`);
+    if (!reason?.trim()) return;
+    run(async () => {
+      await api.post(`/payments/${p.id}/void/`, { reason });
+      await refreshOpen();
+      return 'Payment voided.';
+    }, 'Failed to void the payment.', setModalMessage);
+  };
+
+  const deleteInvoice = async () => {
+    if (!window.confirm(`Delete ${invoiceNumber(openInvoice.id)}?`)) return;
+    const done = await run(async () => { await api.delete(`/invoices/${openInvoice.id}/`); }, 'Failed to delete the invoice.', setModalMessage);
+    if (done) {
+      setOpenInvoice(null);
+      reload();
     }
   };
 
-  const handleExportCSV = async () => {
-    try {
-      const response = await api.get('/invoices/export/', { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', 'invoices_export.csv');
-      document.body.appendChild(link);
-      link.click();
-      if (link.parentNode) link.parentNode.removeChild(link);
-    } catch (error) {
-      console.error('Failed to export invoices', error);
-    }
-  };
-
-  const getStatusBadge = (status: string) => {
-    if (status === 'PAID') return <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-success/10 text-success">PAID</span>;
-    if (status === 'PARTIAL') return <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-warning/10 text-warning">PARTIAL</span>;
-    return <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-destructive/10 text-destructive">UNPAID</span>;
+  const remind = (invoiceId?: number) => {
+    if (!invoiceId && !window.confirm('Remind the guardians of every invoice that is overdue or due within a week? Anyone reminded in the last 3 days is skipped.')) return;
+    run(async () => (await api.post('/invoices/send_reminders/', invoiceId ? { invoice_id: invoiceId } : {})).data.message,
+      'Failed to send reminders.', invoiceId ? setModalMessage : setMessage);
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Invoices & Payments</h1>
-          <p className="text-sm text-muted-foreground">Manage student billing and record payments.</p>
+          <p className="text-sm text-muted-foreground">{isAdmin ? 'Bill students, record payments and send reminders.' : "Your children's invoices, payments and receipts."}</p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={handleExportCSV} disabled={invoices.length === 0}>
-            <Download size={16} className="mr-2" /> Export CSV
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={invoices.length === 0} onClick={() => run(() => downloadFile(`/invoices/export/?${query}`, 'invoices.csv'), 'Failed to export invoices.')}>
+            <Download size={16} /> Export CSV
           </Button>
-          <Button variant="primary" onClick={() => setIsGenerateModalOpen(true)}>
-            <FileText size={16} className="mr-2" /> Generate Invoices
-          </Button>
+          {isAdmin && (
+            <>
+              <Button variant="outline" isLoading={isBusy} onClick={() => remind()}><Bell size={16} /> Send Reminders</Button>
+              <Button onClick={() => { setModalMessage(null); setGenerateData({ term_id: terms.find((t) => t.is_active)?.id ?? '', due_date: '', add_missing_fees: false }); }}>
+                <FileText size={16} /> Generate Invoices
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
-      {message && (
-        <div className={`p-3 text-sm border rounded-md ${message.includes('error') || message.includes('Failed') ? 'bg-destructive/10 text-destructive border-destructive/20' : 'bg-success/10 text-success border-success/20'}`}>
-          {message}
-        </div>
-      )}
+      <div className="grid gap-4 p-4 border rounded-lg sm:grid-cols-2 bg-card">
+        <Select label="Term" value={term} onChange={(e) => setTerm(e.target.value)}>
+          <option value="">All terms</option>
+          {terms.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </Select>
+        <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">All</option>
+          <option value="UNPAID">Unpaid</option>
+          <option value="PARTIAL">Partly paid</option>
+          <option value="PAID">Paid</option>
+        </Select>
+      </div>
 
-      {isLoading && invoices.length === 0 ? (
-        <div className="p-8 text-center text-muted-foreground">Loading invoices...</div>
-      ) : (
-        <Table columns={['ID', 'Student', 'Term', 'Due Date', 'Status', 'Total', 'Paid', 'Balance', 'Action']}>
-          {invoices.map(inv => {
-            const balance = parseFloat(inv.total_amount) - parseFloat(inv.amount_paid);
-            return (
-              <tr key={inv.id} className="transition-colors hover:bg-muted/50">
-                <td className="p-4 font-mono text-xs text-muted-foreground">INV-{inv.id.toString().padStart(4, '0')}</td>
-                <td className="p-4 font-medium">{inv.student_name}</td>
-                <td className="p-4 text-muted-foreground">{inv.term_name}</td>
-                <td className="p-4 text-muted-foreground">{inv.due_date}</td>
-                <td className="p-4">{getStatusBadge(inv.status)}</td>
-                <td className="p-4 font-medium">ETB {parseFloat(inv.total_amount).toFixed(2)}</td>
-                <td className="p-4 text-success">ETB {parseFloat(inv.amount_paid).toFixed(2)}</td>
-                <td className="p-4 font-bold text-destructive">ETB {balance.toFixed(2)}</td>
-                <td className="p-4">
-                  {inv.status !== 'PAID' && (
-                    <Button variant="ghost" onClick={() => { setSelectedInvoice(inv); setIsPaymentModalOpen(true); }} className="h-8 px-2 text-primary hover:bg-primary/10">
-                      <DollarSign size={14} className="mr-1" /> Pay
-                    </Button>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-          {invoices.length === 0 && (
-            <tr>
-              <td colSpan={9} className="p-8 text-center text-muted-foreground">No invoices generated yet.</td>
-            </tr>
-          )}
-        </Table>
-      )}
+      <Alert message={message} />
 
-      {/* Generate Invoices Modal */}
-      <Modal isOpen={isGenerateModalOpen} onClose={() => setIsGenerateModalOpen(false)} title="Generate Term Invoices">
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground mb-4">
-            This will create invoices for all active students for the selected term, billing them for all default fee categories.
-          </p>
-          <div className="flex flex-col gap-1.5 w-full">
-            <label className="text-xs font-medium text-muted-foreground">Term</label>
-            <select className="w-full px-3 py-2 text-sm bg-input border rounded-md border-border text-foreground" value={generateData.term_id} onChange={(e) => setGenerateData({...generateData, term_id: e.target.value})}>
+      <Table columns={['ID', 'Student', 'Term', 'Due Date', 'Status', 'Total', 'Balance', '']}>
+        {invoices.map((inv) => (
+          <tr key={inv.id} className="hover:bg-muted/50">
+            <td className="p-4 whitespace-nowrap">{invoiceNumber(inv.id)}</td>
+            <td className="p-4 font-medium">{inv.student_name}</td>
+            <td className="p-4">{inv.term_name}</td>
+            <td className="p-4 whitespace-nowrap">{inv.due_date}</td>
+            <td className="p-4"><span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${STATUS_COLORS[inv.status]}`}>{inv.status}</span></td>
+            <td className="p-4 whitespace-nowrap">{money(inv.total_amount)}</td>
+            <td className="p-4 font-semibold whitespace-nowrap">{money(balanceOf(inv))}</td>
+            <td className="p-4 text-right"><Button variant="outline" size="sm" onClick={() => open(inv)}>{isAdmin && inv.status !== 'PAID' ? 'Open / Pay' : 'Open'}</Button></td>
+          </tr>
+        ))}
+        {invoices.length === 0 && (
+          <tr><td colSpan={8} className="p-8 text-center text-muted-foreground">{isLoading ? 'Loading invoices...' : 'No invoices found.'}</td></tr>
+        )}
+      </Table>
+      <LoadMore shown={invoices.length} count={count} isLoading={isLoading} onLoadMore={loadMore} />
+
+      <Modal isOpen={!!generateData} onClose={() => setGenerateData(null)} title="Generate Term Invoices">
+        {generateData && (
+          <form onSubmit={generate} className="space-y-4">
+            <Alert message={modalMessage} />
+            <p className="text-sm text-muted-foreground">Bills every student enrolled in the term, using their grade's rates, the optional fees they signed up for and their discounts.</p>
+            <Select label="Term" required value={generateData.term_id} onChange={(e) => setGenerateData({ ...generateData, term_id: e.target.value })}>
               <option value="">Select a term...</option>
-              {terms.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          </div>
-          <Input label="Due Date" type="date" value={generateData.due_date} onChange={(e) => setGenerateData({...generateData, due_date: e.target.value})} />
-        </div>
-        <div className="flex justify-end gap-3 pt-6">
-          <Button variant="ghost" onClick={() => setIsGenerateModalOpen(false)}>Cancel</Button>
-          <Button variant="primary" onClick={handleGenerateInvoices} isLoading={isLoading}>Generate</Button>
-        </div>
+              {terms.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </Select>
+            <Input label="Due Date" type="date" required value={generateData.due_date} onChange={(e) => setGenerateData({ ...generateData, due_date: e.target.value })} />
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={generateData.add_missing_fees} onChange={(e) => setGenerateData({ ...generateData, add_missing_fees: e.target.checked })} />
+              Also add fees missing from invoices that already exist (for example a new fee, or a student who just signed up for transport)
+            </label>
+            <div className="flex justify-end gap-3">
+              <Button type="button" variant="ghost" onClick={() => setGenerateData(null)}>Cancel</Button>
+              <Button type="submit" isLoading={isBusy}>Generate</Button>
+            </div>
+          </form>
+        )}
       </Modal>
 
-      {/* Record Payment Modal */}
-      <Modal isOpen={isPaymentModalOpen} onClose={() => setIsPaymentModalOpen(false)} title="Record Payment">
-        {selectedInvoice && (
-          <div className="space-y-1">
-            <div className="p-3 mb-4 rounded-md bg-muted/30 border text-sm">
-              <p><strong>Invoice:</strong> INV-{selectedInvoice.id.toString().padStart(4, '0')} - {selectedInvoice.student_name}</p>
-              <p><strong>Outstanding Balance:</strong> ETB {(parseFloat(selectedInvoice.total_amount) - parseFloat(selectedInvoice.amount_paid)).toFixed(2)}</p>
-            </div>
-            
-            <Input label="Payment Amount (ETB)" type="number" step="0.01" max={parseFloat(selectedInvoice.total_amount) - parseFloat(selectedInvoice.amount_paid)} value={paymentData.amount} onChange={(e) => setPaymentData({...paymentData, amount: e.target.value})} required />
-            
-            <div className="flex flex-col gap-1.5 w-full mb-4">
-              <label className="text-xs font-medium text-muted-foreground">Payment Method</label>
-              <select className="w-full px-3 py-2 text-sm bg-input border rounded-md border-border text-foreground" value={paymentData.payment_method} onChange={(e) => setPaymentData({...paymentData, payment_method: e.target.value})}>
-                <option value="CASH">Cash</option>
-                <option value="BANK_TRANSFER">Bank Transfer</option>
-                <option value="CHEQUE">Cheque</option>
-              </select>
+      <Modal isOpen={!!openInvoice} onClose={() => setOpenInvoice(null)} title={openInvoice ? `${invoiceNumber(openInvoice.id)} · ${openInvoice.student_name}` : ''} size="lg">
+        {openInvoice && (
+          <div className="space-y-6">
+            <Alert message={modalMessage} />
+            <table className="w-full text-sm">
+              <tbody>
+                {openInvoice.items.map((item: any) => (
+                  <tr key={item.id} className="border-b">
+                    <td className="py-2">{item.fee_category_name}{Number(item.discount) > 0 && <span className="ml-2 text-xs text-muted-foreground">discount {money(item.discount)}</span>}</td>
+                    <td className="py-2 text-right">{money(Number(item.amount) - Number(item.discount))}</td>
+                  </tr>
+                ))}
+                <tr className="border-b"><td className="py-2 font-medium">Total</td><td className="py-2 font-medium text-right">{money(openInvoice.total_amount)}</td></tr>
+                <tr className="border-b"><td className="py-2">Paid</td><td className="py-2 text-right">{money(openInvoice.amount_paid)}</td></tr>
+                <tr><td className="py-2 font-bold">Balance</td><td className="py-2 font-bold text-right">{money(balanceOf(openInvoice))}</td></tr>
+              </tbody>
+            </table>
+
+            <div>
+              <h3 className="mb-2 text-sm font-semibold">Payments</h3>
+              {openInvoice.payments.length === 0 && <p className="text-sm text-muted-foreground">No payments yet.</p>}
+              {openInvoice.payments.map((p: any) => (
+                <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm border-b">
+                  <div>
+                    <span className={p.voided_at ? 'line-through text-muted-foreground' : 'font-medium'}>{money(p.amount)}</span>
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      {p.receipt_number} · {p.payment_date} · {METHODS.find(([id]) => id === p.payment_method)?.[1]}{p.reference_number && ` · ${p.reference_number}`}
+                    </span>
+                    {p.voided_at && <span className="block text-xs text-destructive">Voided: {p.void_reason}</span>}
+                  </div>
+                  <div className="flex gap-1">
+                    <Button variant="ghost" size="sm" onClick={() => run(() => downloadFile(`/payments/${p.id}/receipt/`, `${p.receipt_number}.pdf`), 'Failed to download the receipt.', setModalMessage)}><Receipt size={14} /> Receipt</Button>
+                    {isAdmin && !p.voided_at && (
+                      <>
+                        <Button variant="ghost" size="sm" title="Edit details" onClick={() => setEditing({ ...p })}><Pencil size={14} /></Button>
+                        <Button variant="ghost" size="sm" onClick={() => voidPayment(p)}><Ban size={14} /> Void</Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
 
-            <Input label="Reference Number (Optional)" value={paymentData.reference_number} onChange={(e) => setPaymentData({...paymentData, reference_number: e.target.value})} placeholder="Transaction ID, Cheque No." />
-            <Input label="Notes (Optional)" value={paymentData.notes} onChange={(e) => setPaymentData({...paymentData, notes: e.target.value})} />
+            {isAdmin && editing ? (
+              <form onSubmit={saveEdit} className="p-4 space-y-4 border rounded-lg">
+                <h3 className="text-sm font-semibold">Edit {editing.receipt_number}</h3>
+                <p className="text-xs text-muted-foreground">To correct an amount, void the payment and record it again.</p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Select label="Method" value={editing.payment_method} onChange={(e) => setEditing({ ...editing, payment_method: e.target.value })}>
+                    {METHODS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </Select>
+                  <Input label="Reference" value={editing.reference_number} onChange={(e) => setEditing({ ...editing, reference_number: e.target.value })} />
+                </div>
+                <Input label="Notes" value={editing.notes} onChange={(e) => setEditing({ ...editing, notes: e.target.value })} />
+                <div className="flex justify-end gap-3">
+                  <Button type="button" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                  <Button type="submit" isLoading={isBusy}>Save</Button>
+                </div>
+              </form>
+            ) : isAdmin && balanceOf(openInvoice) > 0 && (
+              <form onSubmit={recordPayment} className="p-4 space-y-4 border rounded-lg">
+                <h3 className="text-sm font-semibold">Record a payment</h3>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <Input label="Amount (ETB)" type="number" min="0.01" step="0.01" max={balanceOf(openInvoice).toFixed(2)} required value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} />
+                  <Select label="Method" value={payment.payment_method} onChange={(e) => setPayment({ ...payment, payment_method: e.target.value })}>
+                    {METHODS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </Select>
+                  <Input label="Reference" value={payment.reference_number} onChange={(e) => setPayment({ ...payment, reference_number: e.target.value })} placeholder="Transaction or cheque no." />
+                </div>
+                <Input label="Notes" value={payment.notes} onChange={(e) => setPayment({ ...payment, notes: e.target.value })} />
+                <div className="flex justify-end"><Button type="submit" isLoading={isBusy}>Record Payment</Button></div>
+              </form>
+            )}
+
+            {isAdmin && (
+              <div className="flex flex-wrap justify-between gap-2">
+                <Button variant="ghost" size="sm" onClick={deleteInvoice} disabled={openInvoice.payments.length > 0} title={openInvoice.payments.length > 0 ? 'An invoice with payments on record has to stay' : undefined}><Trash2 size={14} /> Delete invoice</Button>
+                {balanceOf(openInvoice) > 0 && <Button variant="outline" size="sm" isLoading={isBusy} onClick={() => remind(openInvoice.id)}><Bell size={14} /> Remind guardians</Button>}
+              </div>
+            )}
           </div>
         )}
-        <div className="flex justify-end gap-3 pt-4">
-          <Button variant="ghost" onClick={() => setIsPaymentModalOpen(false)}>Cancel</Button>
-          <Button variant="primary" onClick={handleRecordPayment} isLoading={isLoading}>Submit Payment</Button>
-        </div>
       </Modal>
-
     </div>
   );
 };

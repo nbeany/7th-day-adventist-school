@@ -10,9 +10,9 @@ class AttendanceRecord(models.Model):
         ('EXCUSED', 'Excused'),
     ]
 
-    student = models.ForeignKey(StudentProfile, on_delete=models.CASCADE, related_name='attendance_records')
-    section = models.ForeignKey(Section, on_delete=models.CASCADE, related_name='attendance_records')
-    term = models.ForeignKey(Term, on_delete=models.CASCADE, related_name='attendance_records')
+    student = models.ForeignKey(StudentProfile, on_delete=models.PROTECT, related_name='attendance_records')
+    section = models.ForeignKey(Section, on_delete=models.PROTECT, related_name='attendance_records')
+    term = models.ForeignKey(Term, on_delete=models.PROTECT, related_name='attendance_records')
     date = models.DateField()
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='PRESENT')
     notes = models.TextField(blank=True, null=True)

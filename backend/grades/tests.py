@@ -3,7 +3,7 @@ from rest_framework import status
 from django.contrib.auth import get_user_model
 from academics.models import Term, GradeLevel, Section, Subject, SubjectTeacher
 from sis.models import StudentProfile
-from .models import Assignment, Grade, TermGrade
+from .models import Assignment, Grade, ResultPublication, TermGrade
 
 User = get_user_model()
 
@@ -81,6 +81,7 @@ class GradeAccessTests(APITestCase):
 
         TermGrade.objects.create(student=self.student, subject=subject, section=section, term=self.term, final_score=90, letter_grade='A')
         TermGrade.objects.create(student=self.other_student, subject=subject, section=section, term=self.term, final_score=70, letter_grade='B')
+        ResultPublication.objects.create(section=section, term=self.term, is_published=True)
 
     def test_student_cannot_view_another_students_summary(self):
         self.client.force_authenticate(self.student_user)
@@ -153,3 +154,25 @@ class ReportCardTests(APITestCase):
         self.client.force_authenticate(self.student_user)
         resp = self.client.get(f'/api/term-grades/generate_section_report_cards/?section_id={self.section.id}&term_id={self.term.id}')
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_report_card_shows_branding_attendance_conduct_and_year(self):
+        from django.template.loader import render_to_string
+        from attendance.models import AttendanceRecord
+        from schools.models import SchoolConfig
+        from .models import ConductRecord
+        from .report_cards import report_card_contexts
+
+        term2 = Term.objects.create(name='Term 2', start_date='2026-06-02', end_date='2026-07-20')
+        self.assertEqual(term2.academic_year, self.term.academic_year)
+        TermGrade.objects.create(
+            student=self.student, subject=Subject.objects.get(), section=self.section, term=term2, final_score=80, letter_grade='A-'
+        )
+        AttendanceRecord.objects.create(student=self.student, section=self.section, term=term2, date='2026-06-03', status='ABSENT')
+        ConductRecord.objects.create(student=self.student, term=term2, conduct='A', remark='Kind to others')
+        SchoolConfig.objects.create(name='Adwa Academy', primary_color='#123456')
+
+        context, = report_card_contexts(self.section.id, term2)
+        html = render_to_string('grades/report_card.html', context)
+        for expected in ('Adwa Academy', '#123456', '1 absent', 'Excellent', 'Kind to others', 'yearly average 85.00%'):
+            self.assertIn(expected, html)
+        self.assertNotIn('Debre Berhan', html)

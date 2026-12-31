@@ -1,0 +1,5 @@
+# The image installs its own packages and gets its settings as build args.
+node_modules
+dist
+.env
+.env.*

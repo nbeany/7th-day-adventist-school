@@ -1,5 +1,7 @@
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
+from core.demo_data import SCHOOL_DATA, delete_school_data
 
 
 class Command(BaseCommand):
@@ -16,27 +18,12 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         User = get_user_model()
-        from academics.models import Term, GradeLevel, Subject, Section
-        from sis.models import StudentProfile, GuardianProfile, StudentGuardianRelation, StudentEnrollment
-        from timetable.models import Period, ClassSchedule
-        from schools.models import Announcement
-        from finance.models import FeeCategory
-        from audit.models import AuditLog
-
         non_superusers = User.objects.exclude(is_superuser=True)
 
-        counts = {
-            'Non-superuser users (cascades to their profiles, grades, attendance, invoices...)': non_superusers.count(),
-            'Sections': Section.objects.count(),
-            'Subjects': Subject.objects.count(),
-            'Grade levels': GradeLevel.objects.count(),
-            'Terms': Term.objects.count(),
-            'Periods': Period.objects.count(),
-            'Class schedules': ClassSchedule.objects.count(),
-            'Announcements': Announcement.objects.count(),
-            'Fee categories': FeeCategory.objects.count(),
-            'Audit log entries': AuditLog.objects.count(),
-        }
+        counts = {'Non-superuser accounts': non_superusers.count()}
+        for label in SCHOOL_DATA:
+            model = apps.get_model(label)
+            counts[str(model._meta.verbose_name_plural)] = model.objects.count()
 
         self.stdout.write(self.style.WARNING('This will PERMANENTLY delete:'))
         for label, count in counts.items():
@@ -48,24 +35,6 @@ class Command(BaseCommand):
             if confirm != 'yes':
                 raise CommandError('Aborted - nothing was deleted.')
 
-        # Mirrors seed_db.py's own clear_db(), extended with the models it
-        # didn't seed (Announcement, FeeCategory, AuditLog). Deleting
-        # sections/subjects/terms/users cascades through everything tied to
-        # them (enrollments, grades, attendance, invoices, payments), so
-        # those don't need to be listed separately.
-        ClassSchedule.objects.all().delete()
-        Period.objects.all().delete()
-        StudentGuardianRelation.objects.all().delete()
-        StudentEnrollment.objects.all().delete()
-        StudentProfile.objects.all().delete()
-        GuardianProfile.objects.all().delete()
-        Section.objects.all().delete()
-        Subject.objects.all().delete()
-        GradeLevel.objects.all().delete()
-        Term.objects.all().delete()
-        Announcement.objects.all().delete()
-        FeeCategory.objects.all().delete()
-        AuditLog.objects.all().delete()
-        non_superusers.delete()
+        delete_school_data()
 
         self.stdout.write(self.style.SUCCESS('Done. Only superuser accounts remain.'))

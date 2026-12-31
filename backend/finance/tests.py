@@ -78,6 +78,8 @@ class FinanceAuthorizationTests(APITestCase):
         self.other_student = StudentProfile.objects.create(user=self.other_student_user)
 
         self.invoice = Invoice.objects.create(student=self.student, term=self.term, due_date='2026-03-01')
+        fee = FeeCategory.objects.create(name='Tuition', default_amount=1000)
+        InvoiceItem.objects.create(invoice=self.invoice, fee_category=fee, amount=1000)
 
     def test_parent_cannot_record_payment(self):
         """Only admins record payments; a parent must not be able to fabricate one."""
@@ -115,3 +117,13 @@ class FinanceAuthorizationTests(APITestCase):
         self.assertIn('Student,Term,Status,Total,Paid,Balance,Due Date', body)
         self.assertIn(str(self.invoice.due_date), body)
         self.assertNotIn(str(other_invoice.due_date), body)
+
+    def test_parent_can_download_only_their_own_receipt(self):
+        mine = Payment.objects.create(invoice=self.invoice, amount=100)
+        other_invoice = Invoice.objects.create(student=self.other_student, term=self.term, due_date='2026-04-15')
+        other = Payment.objects.create(invoice=other_invoice, amount=100)
+        self.client.force_authenticate(self.guardian_user)
+        resp = self.client.get(f'/api/payments/{mine.id}/receipt/')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.content.startswith(b'%PDF'))
+        self.assertEqual(self.client.get(f'/api/payments/{other.id}/receipt/').status_code, status.HTTP_404_NOT_FOUND)

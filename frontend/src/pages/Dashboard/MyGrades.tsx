@@ -3,6 +3,7 @@ import api from '../../api/axios';
 import Table from '../../components/ui/Table';
 import { useAuth } from '../../context/AuthContext';
 import { FileText } from 'lucide-react';
+import { defaultTermId } from '../../utils/api';
 
 const MyGrades: React.FC = () => {
   const { user } = useAuth();
@@ -24,9 +25,9 @@ const MyGrades: React.FC = () => {
         ]);
         setStudents(studRes.data);
         setTerms(termRes.data);
+        setSelectedTerm(defaultTermId(termRes.data));
         
-        // Auto-select first student if student role
-        if (user?.role === 'STUDENT' && studRes.data.length > 0) {
+        if (studRes.data.length > 0) {
           setSelectedStudent(studRes.data[0].id);
         }
       } catch (error) {
@@ -41,8 +42,8 @@ const MyGrades: React.FC = () => {
     setIsLoading(true);
     try {
       const [assignRes, gradesRes] = await Promise.all([
-        api.get(`/assignments/?student=${selectedStudent}&term=${selectedTerm}`),
-        api.get(`/grades/?student=${selectedStudent}`)
+        api.get(`/assignments/?student=${selectedStudent}&term=${selectedTerm}&page_size=1000`),
+        api.get(`/grades/?student=${selectedStudent}&page_size=1000`)
       ]);
       setAssignments(assignRes.data);
       setGrades(gradesRes.data);
@@ -70,7 +71,7 @@ const MyGrades: React.FC = () => {
     
     subjectsMap[a.subject_name].push({
       ...a,
-      studentScore: studentGrade ? studentGrade.score : null,
+      studentScore: studentGrade ? (studentGrade.is_excused ? 'Excused' : studentGrade.score) : null,
       teacherComment: studentGrade ? studentGrade.comment : ''
     });
   });
@@ -114,11 +115,11 @@ const MyGrades: React.FC = () => {
               <div className="px-4 py-3 bg-muted/30 border-b font-semibold">
                 {subjectName}
               </div>
-              <Table columns={['Assignment Name', 'Due Date', 'Score', 'Max Score', 'Teacher Comment']}>
+              <Table columns={['Assignment Name', 'Date', 'Score', 'Max Score', 'Teacher Comment']}>
                 {subjectsMap[subjectName].map((item) => (
                   <tr key={item.id} className="transition-colors hover:bg-muted/10">
                     <td className="p-4 font-medium">{item.name}</td>
-                    <td className="p-4 text-sm text-muted-foreground">{item.due_date || '—'}</td>
+                    <td className="p-4 text-sm text-muted-foreground">{item.date || '—'}</td>
                     <td className="p-4 font-semibold">
                       {item.studentScore !== null ? (
                         <span className="text-primary">{item.studentScore}</span>

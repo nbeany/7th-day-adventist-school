@@ -2,6 +2,8 @@ from rest_framework.test import APITestCase
 from rest_framework import status
 from django.contrib.auth import get_user_model
 from academics.models import Term, GradeLevel, Section
+from academics.models import Subject
+from grades.models import TermGrade
 from .models import StudentProfile, GuardianProfile, StudentGuardianRelation, StudentEnrollment
 
 User = get_user_model()
@@ -108,6 +110,10 @@ class PromotionTests(APITestCase):
 
         self.enrollment = StudentEnrollment.objects.create(
             student=self.student, section=self.section_5a, term=self.term1, status='ACTIVE'
+        )
+        TermGrade.objects.create(
+            student=self.student, subject=Subject.objects.create(name='Math'), section=self.section_5a,
+            term=self.term1, final_score=75, letter_grade='B+'
         )
 
     def test_promote_moves_student_and_completes_old_enrollment(self):

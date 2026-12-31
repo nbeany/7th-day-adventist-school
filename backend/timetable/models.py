@@ -15,6 +15,17 @@ class Period(models.Model):
     def __str__(self):
         return f"{self.name} ({self.start_time.strftime('%H:%M')} - {self.end_time.strftime('%H:%M')})"
 
+    def clean(self):
+        if not (self.start_time and self.end_time):
+            return
+        if self.end_time <= self.start_time:
+            raise ValidationError({'end_time': 'The end time must be after the start time.'})
+        overlapping = Period.objects.exclude(pk=self.pk).filter(
+            start_time__lt=self.end_time, end_time__gt=self.start_time
+        ).first()
+        if overlapping:
+            raise ValidationError({'start_time': f'This time overlaps with "{overlapping.name}".'})
+
 class ClassSchedule(models.Model):
     DAYS_OF_WEEK = [
         ('MON', 'Monday'),
@@ -29,7 +40,7 @@ class ClassSchedule(models.Model):
     section = models.ForeignKey(Section, on_delete=models.CASCADE, related_name='schedules')
     subject = models.ForeignKey(Subject, on_delete=models.CASCADE)
     teacher = models.ForeignKey(User, on_delete=models.CASCADE, limit_choices_to={'role': 'TEACHER'})
-    period = models.ForeignKey(Period, on_delete=models.CASCADE)
+    period = models.ForeignKey(Period, on_delete=models.PROTECT)
     day_of_week = models.CharField(max_length=3, choices=DAYS_OF_WEEK)
     room_number = models.CharField(max_length=50, blank=True)
 

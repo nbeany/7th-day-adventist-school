@@ -16,7 +16,7 @@
             background-color: #ffffff;
         }
         .container {
-            border: 2px solid #0d9488;
+            border: 2px solid {{ primary_color }};
             padding: 20px;
             border-radius: 8px;
             height: 95%; /* try to fill the page height */
@@ -27,7 +27,7 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            border-bottom: 3px solid #d97706;
+            border-bottom: 3px solid {{ secondary_color }};
             padding-bottom: 10px;
             margin-bottom: 15px;
         }
@@ -36,7 +36,7 @@
         }
         .header h1 {
             margin: 0;
-            color: #0d9488;
+            color: {{ primary_color }};
             font-size: 24px;
             text-transform: uppercase;
             letter-spacing: 1px;
@@ -53,11 +53,11 @@
         .student-info {
             display: flex;
             justify-content: space-between;
-            background-color: #f0fdfa;
+            background-color: #f3f4f6;
             padding: 15px;
             border-radius: 6px;
             margin-bottom: 15px;
-            border-left: 4px solid #0d9488;
+            border-left: 4px solid {{ primary_color }};
         }
         .student-info p {
             margin: 5px 0;
@@ -74,7 +74,7 @@
             text-align: left;
         }
         th {
-            background-color: #0d9488;
+            background-color: {{ primary_color }};
             color: white;
             font-weight: 600;
             text-transform: uppercase;
@@ -89,12 +89,12 @@
         }
         .letter-grade {
             font-weight: bold;
-            color: #0d9488;
+            color: {{ primary_color }};
         }
         .summary-box {
             float: right;
-            background-color: #fef3c7;
-            border: 1px solid #d97706;
+            background-color: #f9fafb;
+            border: 1px solid {{ secondary_color }};
             padding: 15px;
             border-radius: 6px;
             width: 220px;
@@ -108,10 +108,17 @@
         }
         .summary-item.total {
             font-size: 16px;
-            color: #d97706;
+            color: {{ secondary_color }};
             margin-bottom: 0;
-            border-top: 1px solid #d97706;
+            border-top: 1px solid {{ secondary_color }};
             padding-top: 8px;
+        }
+        .details {
+            margin-right: 270px;
+            font-size: 13px;
+        }
+        .details p {
+            margin: 0 0 6px;
         }
         .clearfix::after {
             content: "";
@@ -153,7 +160,7 @@
             </div>
             <div class="header-content">
                 <h1>Official Report Card</h1>
-                <h3>Debre Berhan SDA School</h3>
+                <h3>{{ school_name }}</h3>
                 <h3>{{ term.name }}</h3>
             </div>
         </div>
@@ -182,7 +189,7 @@
                 {% for grade in term_grades %}
                 <tr>
                     <td><strong>{{ grade.subject.name }}</strong></td>
-                    <td>{{ grade.final_score }}%</td>
+                    <td>{{ grade.display }}</td>
                     <td class="letter-grade">{{ grade.letter_grade }}</td>
                     <td><span style="color: #6b7280; font-style: italic;">{{ grade.teacher_comment|default:"-" }}</span></td>
                 </tr>
@@ -200,8 +207,20 @@
                 {% endif %}
                 <div class="summary-item total">
                     <span>Average:</span>
-                    <span>{{ overall_average|floatformat:2 }}%</span>
+                    <span>{{ overall_average }}</span>
                 </div>
+            </div>
+            <div class="details">
+                {% if attendance %}
+                <p><strong>Attendance:</strong> {{ attendance.total }} day{{ attendance.total|pluralize }} recorded, {{ attendance.absent }} absent, {{ attendance.late }} late, {{ attendance.excused }} excused</p>
+                {% endif %}
+                {% if conduct.conduct %}<p><strong>Conduct:</strong> {{ conduct.conduct }} ({{ conduct.get_conduct_display }})</p>{% endif %}
+                {% if conduct.remark %}<p><strong>Homeroom teacher:</strong> {{ conduct.remark }}</p>{% endif %}
+                {% if yearly %}
+                <p><strong>Year {{ yearly.name }}:</strong>
+                    {% for t in yearly.terms %}{{ t.name }} {{ t.average }}, {% endfor %}<strong>yearly average {{ yearly.average }}</strong></p>
+                {% if yearly.decision %}<p><strong>Decision:</strong> {{ yearly.decision }}</p>{% endif %}
+                {% endif %}
             </div>
         </div>
 
@@ -214,7 +233,7 @@
                     {% endif %}
                 </span>
             </p>
-            <p style="text-align: center; color: #6b7280; margin-top: 20px; font-size: 11px;">This is an officially generated document by Debre Berhan SDA School.</p>
+            <p style="text-align: center; color: #6b7280; margin-top: 20px; font-size: 11px;">This is an officially generated document by {{ school_name }}.</p>
         </div>
     </div>
 </body>

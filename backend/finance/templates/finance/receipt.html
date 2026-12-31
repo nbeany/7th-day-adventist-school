@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ payment.receipt_number }}</title>
+    <style>
+        @page { size: A5; margin: 1.2cm; }
+        body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #1f2937; font-size: 13px; }
+        .header { border-bottom: 3px solid {{ primary_color }}; padding-bottom: 10px; margin-bottom: 15px; }
+        .header img { height: 50px; float: right; }
+        h1 { margin: 0; font-size: 20px; color: {{ primary_color }}; }
+        .header p { margin: 4px 0 0; color: #6b7280; }
+        table { width: 100%; border-collapse: collapse; }
+        td { padding: 8px 4px; border-bottom: 1px solid #e5e7eb; }
+        td:last-child { text-align: right; font-weight: bold; }
+        .total td { font-size: 17px; color: {{ primary_color }}; }
+        .void { border: 2px solid #b91c1c; color: #b91c1c; padding: 8px; margin-bottom: 12px; font-weight: bold; }
+        .signature { margin-top: 45px; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        {% if logo_base64 %}<img src="data:image/png;base64,{{ logo_base64 }}" alt="">{% endif %}
+        <h1>{{ school_name }}</h1>
+        <p>Payment receipt {{ payment.receipt_number }}</p>
+    </div>
+    {% if payment.voided_at %}<div class="void">VOID: {{ payment.void_reason }}</div>{% endif %}
+    <table>
+        <tr><td>Student</td><td>{{ student.user.first_name }} {{ student.user.last_name }}</td></tr>
+        <tr><td>Term</td><td>{{ invoice.term.name }}</td></tr>
+        <tr><td>Date</td><td>{{ payment.payment_date|date:"j F Y" }}</td></tr>
+        <tr><td>Method</td><td>{{ payment.get_payment_method_display }}</td></tr>
+        {% if payment.reference_number %}<tr><td>Reference</td><td>{{ payment.reference_number }}</td></tr>{% endif %}
+        <tr class="total"><td>Amount received</td><td>ETB {{ payment.amount|floatformat:"2g" }}</td></tr>
+        <tr><td>Balance remaining on invoice</td><td>ETB {{ invoice.balance|floatformat:"2g" }}</td></tr>
+    </table>
+    <p class="signature">Received by: ______________________________</p>
+</body>
+</html>

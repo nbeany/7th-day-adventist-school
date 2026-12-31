@@ -3,7 +3,7 @@ from rest_framework import status
 from django.contrib.auth import get_user_model
 from academics.models import Term
 from sis.models import StudentProfile
-from finance.models import Invoice
+from finance.models import FeeCategory, Invoice, InvoiceItem
 from .models import AuditLog
 
 User = get_user_model()
@@ -54,6 +54,8 @@ class AuditLoggingTests(APITestCase):
         student = StudentProfile.objects.create(user=student_user)
         term = Term.objects.create(name='Term 1', start_date='2026-01-01', end_date='2026-06-01', is_active=True)
         invoice = Invoice.objects.create(student=student, term=term, due_date='2026-03-01')
+        fee = FeeCategory.objects.create(name='Tuition', default_amount=1000)
+        InvoiceItem.objects.create(invoice=invoice, fee_category=fee, amount=1000)
 
         self.client.force_authenticate(self.admin)
         self.client.post('/api/payments/', {'invoice': invoice.id, 'amount': 500, 'payment_method': 'CASH'})

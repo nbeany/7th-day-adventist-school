@@ -6,6 +6,7 @@ import Button from '../../components/ui/Button';
 import TrendChart from '../../components/ui/TrendChart';
 import { Link } from 'react-router-dom';
 import NoticeBoard from '../../components/NoticeBoard';
+import TeacherHome from '../../components/TeacherHome';
 
 const Home: React.FC = () => {
   const { user } = useAuth();
@@ -36,27 +37,7 @@ const Home: React.FC = () => {
   }, [user]);
 
   if (user?.role === 'TEACHER') {
-    return (
-      <div className="space-y-6 animate-fade-in">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Welcome, {user?.first_name || user?.username}</h1>
-          <p className="text-muted-foreground">Here is your Teacher Dashboard.</p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          <div className="md:col-span-1 p-6 border rounded-lg bg-card text-card-foreground shadow-sm h-fit">
-            <h3 className="text-lg font-semibold tracking-tight">Quick Links</h3>
-            <div className="flex flex-col gap-2 mt-4">
-              <Link to="/timetable" className="text-primary hover:underline">View my Timetable</Link>
-              <Link to="/attendance" className="text-primary hover:underline">Mark Daily Attendance</Link>
-              <Link to="/gradebook" className="text-primary hover:underline">Enter Grades</Link>
-            </div>
-          </div>
-          <div className="md:col-span-2">
-            <NoticeBoard />
-          </div>
-        </div>
-      </div>
-    );
+    return <TeacherHome />;
   }
 
   if (user?.role === 'STUDENT' || user?.role === 'PARENT') {
@@ -72,7 +53,8 @@ const Home: React.FC = () => {
             <div className="flex flex-col gap-2 mt-4">
               <Link to="/timetable" className="text-primary hover:underline">View Schedule</Link>
               <Link to="/report-cards" className="text-primary hover:underline">View Grades</Link>
-              <Link to={user?.role === 'PARENT' ? '/invoices' : '/fees'} className="text-primary hover:underline">View Financials</Link>
+              <Link to="/my-attendance" className="text-primary hover:underline">View Attendance</Link>
+              {user?.role === 'PARENT' && <Link to="/invoices" className="text-primary hover:underline">View Invoices</Link>}
             </div>
           </div>
           <div className="md:col-span-2">

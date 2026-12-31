@@ -46,7 +46,7 @@ class UserViewSetPermissionTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
         resp = self.client.post('/api/users/', {
-            'username': 'newteacher', 'password': 'x', 'first_name': 'A', 'last_name': 'B', 'role': 'TEACHER'
+            'username': 'newteacher', 'password': 'Sunny-Desk-42', 'first_name': 'A', 'last_name': 'B', 'role': 'TEACHER'
         })
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
 
@@ -67,6 +67,19 @@ class UserViewSetPermissionTests(APITestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.student.refresh_from_db()
         self.assertTrue(self.student.check_password('newSecurePass9!'))
+
+    def test_forced_change_does_not_come_back_after_changing(self):
+        from rest_framework_simplejwt.tokens import AccessToken
+        self.student.must_change_password = True
+        self.student.save()
+        self.client.force_authenticate(self.student)
+        tokens = self.client.post('/api/users/change_password/', {
+            'old_password': 'pass1234!', 'new_password': 'newSecurePass9!'
+        }).data
+        self.client.force_authenticate(None)
+        refreshed = self.client.post('/api/token/refresh/', {'refresh': tokens['refresh']}).data
+        for access in (tokens['access'], refreshed['access']):
+            self.assertFalse(AccessToken(access)['must_change_password'])
 
     def test_change_password_rejects_weak_password(self):
         self.client.force_authenticate(self.student)

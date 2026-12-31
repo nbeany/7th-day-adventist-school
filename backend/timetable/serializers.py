@@ -1,7 +1,8 @@
 from rest_framework import serializers
+from core.mixins import ModelCleanMixin
 from .models import Period, ClassSchedule
 
-class PeriodSerializer(serializers.ModelSerializer):
+class PeriodSerializer(ModelCleanMixin, serializers.ModelSerializer):
     class Meta:
         model = Period
         fields = '__all__'
@@ -25,9 +26,13 @@ class ClassScheduleSerializer(serializers.ModelSerializer):
         subject = attrs.get('subject') or (self.instance.subject if self.instance else None)
         section = attrs.get('section') or (self.instance.section if self.instance else None)
 
+        period = attrs.get('period') or (self.instance.period if self.instance else None)
+        if period and period.is_break:
+            raise serializers.ValidationError(f"{period.name} is a break, so no class can be scheduled in it.")
+
         if teacher and subject and section:
             from academics.models import SubjectTeacher
             if not SubjectTeacher.objects.filter(teacher=teacher, subject=subject, section=section).exists():
-                raise serializers.ValidationError("This teacher is not assigned to teach this subject in this section. Please update Course Assignments first.")
+                raise serializers.ValidationError("This teacher is not assigned to teach this subject in this section. Give them the course on the Teachers page first.")
         
         return attrs
