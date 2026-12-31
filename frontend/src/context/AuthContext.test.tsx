@@ -57,20 +57,21 @@ describe('AuthContext', () => {
     expect(localStorage.getItem('refresh_token')).toBeNull();
   });
 
-  it('clearMustChangePassword flips the flag without touching the rest of the user', () => {
+  it('replaceTokens ends the forced password change, also after a page refresh', () => {
     const { result } = renderHook(() => useAuth(), { wrapper });
-    const token = fakeJwt({ user_id: 1, username: 'bulkuser', role: 'STUDENT', must_change_password: true });
+    const claims = { user_id: 1, username: 'bulkuser', role: 'STUDENT' };
 
     act(() => {
-      result.current.login(token, 'refresh-token');
+      result.current.login(fakeJwt({ ...claims, must_change_password: true }), 'refresh-token');
     });
     expect(result.current.user?.must_change_password).toBe(true);
 
     act(() => {
-      result.current.clearMustChangePassword();
+      result.current.replaceTokens(fakeJwt({ ...claims, must_change_password: false }), 'new-refresh');
     });
+    expect(result.current.user).toMatchObject({ username: 'bulkuser', must_change_password: false });
 
-    expect(result.current.user?.must_change_password).toBe(false);
-    expect(result.current.user?.username).toBe('bulkuser');
+    const afterRefresh = renderHook(() => useAuth(), { wrapper });
+    expect(afterRefresh.result.current.user?.must_change_password).toBe(false);
   });
 });

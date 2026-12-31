@@ -1,13 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { GraduationCap, ArrowRight, BookOpen, Users, Trophy } from 'lucide-react';
+import { ArrowRight, BookOpen, Users, Trophy } from 'lucide-react';
 import api from '../api/axios';
 
 import { useAuth } from '../context/AuthContext';
+import { useBranding } from '../context/BrandingContext';
 
 const Landing: React.FC = () => {
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const { isAuthenticated } = useAuth();
+  const { name: schoolName, logo } = useBranding();
 
   useEffect(() => {
     const fetchAnnouncements = async () => {
@@ -28,9 +30,9 @@ const Landing: React.FC = () => {
         <div className="container mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="flex items-center justify-center w-8 h-8 rounded-md bg-transparent">
-              <img src="/logo.png" alt="SDA Logo" className="w-8 h-8 object-contain" />
+              <img src={logo} alt="" className="w-8 h-8 object-contain" />
             </div>
-            <span className="font-bold text-xl tracking-tight text-primary">Debre Berhan SDA School</span>
+            <span className="font-bold text-xl tracking-tight text-primary">{schoolName}</span>
           </div>
           <nav className="flex items-center gap-4">
             <Link to={isAuthenticated ? "/dashboard" : "/login"} className="inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring bg-primary text-primary-foreground shadow hover:bg-primary/90 h-9 px-4 py-2">
@@ -46,10 +48,10 @@ const Landing: React.FC = () => {
           <div className="container mx-auto px-4 text-center">
             <div className="max-w-[800px] mx-auto space-y-6">
               <h1 className="text-4xl md:text-6xl font-bold tracking-tighter text-foreground mb-4">
-                Empowering the Future at <span className="text-primary">Debre Berhan</span>
+                Empowering the Future at <span className="text-primary">{schoolName}</span>
               </h1>
               <p className="text-xl text-muted-foreground mb-8">
-                A community dedicated to academic excellence, spiritual growth, and character development. Welcome to the official portal of Debre Berhan Seventh-Day Adventist School.
+                A community dedicated to academic excellence, spiritual growth, and character development. Welcome to the official portal of {schoolName}.
               </p>
               <div className="flex justify-center gap-4">
                 <Link to={isAuthenticated ? "/dashboard" : "/login"} className="inline-flex items-center justify-center rounded-md text-base font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring bg-primary text-primary-foreground shadow hover:bg-primary/90 h-12 px-8">
@@ -130,7 +132,7 @@ const Landing: React.FC = () => {
 
       <footer className="w-full py-8 border-t bg-background">
         <div className="container mx-auto px-4 text-center text-sm text-muted-foreground">
-          <p>&copy; {new Date().getFullYear()} Debre Berhan Seventh-Day Adventist School. All rights reserved.</p>
+          <p>&copy; {new Date().getFullYear()} {schoolName}. All rights reserved.</p>
         </div>
       </footer>
     </div>

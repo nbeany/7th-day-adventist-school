@@ -2,7 +2,7 @@ from rest_framework.test import APITestCase
 from rest_framework import status
 from django.contrib.auth import get_user_model
 from academics.models import Term, GradeLevel, Section
-from sis.models import StudentProfile
+from sis.models import StudentEnrollment, StudentProfile
 from .models import AttendanceRecord
 
 User = get_user_model()
@@ -26,6 +26,9 @@ class AttendanceAuthorizationTests(APITestCase):
         self.term = Term.objects.create(name='Term 1', start_date='2026-01-01', end_date='2026-06-01', is_active=True)
         grade_level = GradeLevel.objects.create(name='Grade 9', level_order=9)
         self.section = Section.objects.create(name='A', grade_level=grade_level, homeroom_teacher=self.homeroom_teacher)
+
+        for student in (self.student, self.other_student):
+            StudentEnrollment.objects.create(student=student, section=self.section, term=self.term)
 
         self.record = AttendanceRecord.objects.create(
             student=self.student, section=self.section, term=self.term, date='2026-02-01', status='PRESENT'

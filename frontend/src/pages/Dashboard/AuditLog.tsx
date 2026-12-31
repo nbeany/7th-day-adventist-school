@@ -13,7 +13,32 @@ const ACTION_LABELS: Record<string, string> = {
   'payment.create': 'Payment recorded',
   'grade.bulk_update': 'Grades saved',
   'term_grade.compute': 'Term grades computed',
-  'enrollment.promote': 'Students promoted',
+  'enrollment.promote': 'Year-end promotion',
+  'enrollment.rollover': 'Next term started',
+  'user.activate': 'Account activated',
+  'user.deactivate': 'Account deactivated',
+  'student.register': 'Student registered',
+  'guardian.link': 'Guardian linked',
+  'teacher.register': 'Teacher registered',
+  'teacher.assign': 'Course assigned',
+  'teacher.unassign': 'Course removed',
+  'teacher.homeroom': 'Homeroom changed',
+  'teacher.hand_over': 'Classes handed over',
+  'student.withdraw': 'Student withdrawn',
+  'student.readmit': 'Student readmitted',
+  'attendance.bulk_update': 'Attendance saved',
+  'grade.update': 'Grade changed',
+  'grade.delete': 'Grade removed',
+  'conduct.bulk_update': 'Conduct saved',
+  'results.lock': 'Results locked',
+  'results.unlock': 'Results unlocked',
+  'results.publish': 'Results published',
+  'results.unpublish': 'Results unpublished',
+  'payment.update': 'Payment edited',
+  'payment.void': 'Payment voided',
+  'invoice.generate': 'Invoices generated',
+  'invoice.delete': 'Invoice deleted',
+  'invoice.reminders': 'Fee reminders sent',
 };
 
 const describeDetails = (action: string, details: any): string => {
@@ -35,7 +60,7 @@ const describeDetails = (action: string, details: any): string => {
     case 'enrollment.promote':
       return `${details.student_count} student(s)`;
     default:
-      return JSON.stringify(details);
+      return Object.entries(details).map(([key, value]) => `${key.replaceAll('_', ' ')}: ${value}`).join(', ');
   }
 };
 

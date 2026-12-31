@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Term, GradeLevel, Subject, Section
+from .models import AcademicYear, Term, GradeLevel, Subject, Section, SubjectTeacher
 
 @admin.register(Term)
 class TermAdmin(admin.ModelAdmin):
@@ -19,3 +19,12 @@ class SubjectAdmin(admin.ModelAdmin):
 class SectionAdmin(admin.ModelAdmin):
     list_display = ('name', 'grade_level')
     list_filter = ('grade_level',)
+
+@admin.register(AcademicYear)
+class AcademicYearAdmin(admin.ModelAdmin):
+    list_display = ('name', 'start_date', 'end_date')
+
+@admin.register(SubjectTeacher)
+class SubjectTeacherAdmin(admin.ModelAdmin):
+    list_display = ('teacher', 'subject', 'section')
+    list_filter = ('section', 'subject')

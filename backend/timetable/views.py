@@ -1,9 +1,10 @@
 from rest_framework import viewsets
+from core.mixins import ProtectedDestroyMixin
 from core.permissions import IsAdminOrReadOnly
 from .models import Period, ClassSchedule
 from .serializers import PeriodSerializer, ClassScheduleSerializer
 
-class PeriodViewSet(viewsets.ModelViewSet):
+class PeriodViewSet(ProtectedDestroyMixin, viewsets.ModelViewSet):
     queryset = Period.objects.all()
     serializer_class = PeriodSerializer
     permission_classes = [IsAdminOrReadOnly]

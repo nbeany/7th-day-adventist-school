@@ -44,7 +44,7 @@ class DashboardTrendTests(APITestCase):
         grade_level = GradeLevel.objects.create(name='Grade 9', level_order=9)
         section = Section.objects.create(name='A', grade_level=grade_level)
 
-        self.today = timezone.now().date()
+        self.today = timezone.localdate()
         AttendanceRecord.objects.create(student=self.student, section=section, term=term, date=self.today, status='PRESENT')
 
     def test_attendance_trend_covers_14_days_and_reflects_todays_record(self):

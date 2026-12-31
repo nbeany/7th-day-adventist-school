@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 from pathlib import Path
 from datetime import timedelta
 import os
+import sys
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -84,6 +85,7 @@ INSTALLED_APPS = [
     'finance',
     'timetable',
     'audit',
+    'notifications',
 ]
 
 MIDDLEWARE = [
@@ -152,12 +154,21 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 
+# Real password hashing is slow on purpose, which only wastes time in tests.
+if sys.argv[1:2] == ['test']:
+    PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
+
+
 # Internationalization
 # https://docs.djangoproject.com/en/5.1/topics/i18n/
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+# Decides what "today" is for attendance, due dates and the dashboard.
+TIME_ZONE = os.environ.get('DJANGO_TIME_ZONE') or 'Africa/Addis_Ababa'
+
+# Shown until the school's name is saved on the Settings page.
+SCHOOL_NAME = os.environ.get('SCHOOL_NAME') or 'Debre Berhan SDA School'
 
 USE_I18N = True
 
@@ -184,7 +195,7 @@ AUTH_USER_MODEL = 'users.User'
 # REST Framework
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'users.authentication.PortalJWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -192,11 +203,12 @@ REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': 'core.pagination.StandardResultsSetPagination',
     'PAGE_SIZE': 100,
     # Deliberately no DEFAULT_THROTTLE_CLASSES: that would put every single
-    # API request behind a Redis lookup. Instead only the three endpoints
+    # API request behind a Redis lookup. Instead only the few endpoints
     # worth rate-limiting (login, password change, bulk upload) declare
     # their own throttle_classes and draw their rate from the scopes below.
     'DEFAULT_THROTTLE_RATES': {
-        'login': '10/min',
+        'login': '10/min',            # per account
+        'login_address': '300/min',   # per internet address
         'password_change': '10/min',
         'bulk_upload': '5/min',
     },
@@ -208,6 +220,9 @@ SIMPLE_JWT = {
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
     'UPDATE_LAST_LOGIN': True,
+    # Tokens carry a fingerprint of the password hash, so changing or
+    # resetting a password ends every session that used the old one.
+    'CHECK_REVOKE_TOKEN': True,
 }
 
 # CORS
@@ -235,6 +250,16 @@ CACHES = {
         }
     }
 }
+
+# Email - optional. With no EMAIL_HOST, fee reminders are only shown inside
+# the portal.
+EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT') or 587)
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True') == 'True'
+EMAIL_TIMEOUT = 10
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or EMAIL_HOST_USER or 'webmaster@localhost'
 
 # Logging - deliberately console-only. Containers are ephemeral and most
 # hosting platforms (and `docker compose logs`/`docker logs`) already

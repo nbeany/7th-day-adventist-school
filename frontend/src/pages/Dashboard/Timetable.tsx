@@ -4,6 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import Button from '../../components/ui/Button';
 import Modal from '../../components/ui/Modal';
 import Input from '../../components/ui/Input';
+import PeriodManager from '../../components/PeriodManager';
+import { errorMessage } from '../../utils/api';
 import { CalendarDays, Plus, Clock, Edit2 } from 'lucide-react';
 
 const DAYS = [
@@ -41,29 +43,44 @@ const Timetable: React.FC = () => {
   });
 
   const [isPeriodModalOpen, setIsPeriodModalOpen] = useState(false);
-  const [periodData, setPeriodData] = useState({ name: '', start_time: '', end_time: '', is_break: false });
+
+  const fetchPeriods = async () => {
+    setPeriods((await api.get('/periods/')).data);
+  };
 
   useEffect(() => {
     const fetchInit = async () => {
       try {
-        const [secRes, teachRes, subRes, perRes, assignRes] = await Promise.all([
-          api.get('/sections/'),
-          api.get('/users/?role=TEACHER'),
-          api.get('/subjects/'),
+        const [secRes, subRes, perRes, assignRes] = await Promise.all([
+          api.get('/sections/?page_size=1000'),
+          api.get('/subjects/?page_size=1000'),
           api.get('/periods/'),
-          api.get('/subject-teachers/')
+          api.get('/subject-teachers/?page_size=1000')
         ]);
         setSections(secRes.data);
-        setTeachers(teachRes.data);
         setSubjects(subRes.data);
         setPeriods(perRes.data);
         setCourseAssignments(assignRes.data);
+        // The user list is admin-only, but the course assignments everyone
+        // can read already name every teacher who has a timetable.
+        const byId = new Map(assignRes.data.map((ca: any) => [ca.teacher, { id: ca.teacher, name: ca.teacher_name }]));
+        setTeachers([...byId.values()].sort((a: any, b: any) => a.name.localeCompare(b.name)));
+
+        // Open on the timetable this person most likely came for.
+        if (user?.role === 'TEACHER') {
+          setViewMode('TEACHER');
+          setSelectedEntityId(user.user_id.toString());
+        } else if (user?.role === 'STUDENT' || user?.role === 'PARENT') {
+          const students = (await api.get('/students/')).data;
+          const enrollment = students.flatMap((s: any) => s.enrollments).find((e: any) => e.status === 'ACTIVE');
+          if (enrollment) setSelectedEntityId(enrollment.section.toString());
+        }
       } catch (error) {
         console.error(error);
       }
     };
     fetchInit();
-  }, []);
+  }, [user?.role, user?.user_id]);
 
   const fetchSchedules = async () => {
     if (!selectedEntityId) return;
@@ -85,18 +102,6 @@ const Timetable: React.FC = () => {
     fetchSchedules();
   }, [selectedEntityId, viewMode]);
 
-  const handleCreatePeriod = async () => {
-    try {
-      await api.post('/periods/', periodData);
-      const res = await api.get('/periods/');
-      setPeriods(res.data);
-      setIsPeriodModalOpen(false);
-      setPeriodData({ name: '', start_time: '', end_time: '', is_break: false });
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
   const handleAssignClass = async () => {
     try {
       if (assignData.id) {
@@ -107,8 +112,7 @@ const Timetable: React.FC = () => {
       fetchSchedules();
       setIsAssignModalOpen(false);
     } catch (error) {
-      console.error(error);
-      alert('Failed to save schedule. Check for scheduling conflicts.');
+      alert(errorMessage(error, 'Failed to save schedule. Check for scheduling conflicts.'));
     }
   };
 
@@ -205,7 +209,7 @@ const Timetable: React.FC = () => {
             <option value="">Choose...</option>
             {viewMode === 'SECTION' 
               ? sections.map(s => <option key={s.id} value={s.id}>{s.name}</option>)
-              : teachers.map(t => <option key={t.id} value={t.id}>{t.first_name} {t.last_name}</option>)
+              : teachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)
             }
           </select>
         </div>
@@ -329,7 +333,7 @@ const Timetable: React.FC = () => {
                     setAssignData({...assignData, teacher: e.target.value, subject: ''});
                   }}>
                     <option value="">Select teacher...</option>
-                    {availTeachers.map(t => <option key={t.id} value={t.id}>{t.first_name} {t.last_name}</option>)}
+                    {availTeachers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
                 </div>
               )}
@@ -363,24 +367,7 @@ const Timetable: React.FC = () => {
         </div>
       </Modal>
 
-      {/* Create Period Modal */}
-      <Modal isOpen={isPeriodModalOpen} onClose={() => setIsPeriodModalOpen(false)} title="Create Period">
-        <div className="space-y-4">
-          <Input label="Name (e.g. Period 1, Lunch)" value={periodData.name} onChange={(e) => setPeriodData({...periodData, name: e.target.value})} />
-          <div className="grid grid-cols-2 gap-4">
-            <Input label="Start Time" type="time" value={periodData.start_time} onChange={(e) => setPeriodData({...periodData, start_time: e.target.value})} />
-            <Input label="End Time" type="time" value={periodData.end_time} onChange={(e) => setPeriodData({...periodData, end_time: e.target.value})} />
-          </div>
-          <div className="flex items-center gap-2">
-            <input type="checkbox" id="is_break" checked={periodData.is_break} onChange={(e) => setPeriodData({...periodData, is_break: e.target.checked})} className="rounded border-border text-primary" />
-            <label htmlFor="is_break" className="text-sm font-medium">Is this a break? (Blocks assignments)</label>
-          </div>
-        </div>
-        <div className="flex justify-end gap-3 pt-6">
-          <Button variant="ghost" onClick={() => setIsPeriodModalOpen(false)}>Cancel</Button>
-          <Button variant="primary" onClick={handleCreatePeriod}>Save Period</Button>
-        </div>
-      </Modal>
+      {isPeriodModalOpen && <PeriodManager periods={periods} onClose={() => setIsPeriodModalOpen(false)} onChanged={fetchPeriods} />}
     </div>
   );
 };

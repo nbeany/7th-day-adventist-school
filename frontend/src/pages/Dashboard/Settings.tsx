@@ -2,6 +2,9 @@ import React, { useState, useEffect } from 'react';
 import api from '../../api/axios';
 import Input from '../../components/ui/Input';
 import Button from '../../components/ui/Button';
+import Select from '../../components/ui/Select';
+import { useBranding } from '../../context/BrandingContext';
+import { errorMessage } from '../../utils/api';
 
 interface SchoolConfig {
   id?: number;
@@ -9,6 +12,11 @@ interface SchoolConfig {
   primary_color: string;
   secondary_color: string;
   grading_scale: string;
+  missing_score_policy: string;
+  pass_mark: string;
+  max_failed_subjects: number | string | null;
+  auto_fee_reminders: boolean;
+  logo?: string | null;
   principal_signature?: File | string | null;
 }
 
@@ -18,8 +26,14 @@ const Settings: React.FC = () => {
     primary_color: '#000000',
     secondary_color: '#FFFFFF',
     grading_scale: 'PERCENTAGE',
+    missing_score_policy: 'INCOMPLETE',
+    pass_mark: '50',
+    max_failed_subjects: null,
+    auto_fee_reminders: false,
     principal_signature: null
   });
+  const { refreshBranding } = useBranding();
+  const [logoFile, setLogoFile] = useState<File | null>(null);
   const [signatureFile, setSignatureFile] = useState<File | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -47,21 +61,29 @@ const Settings: React.FC = () => {
       formData.append('primary_color', config.primary_color);
       formData.append('secondary_color', config.secondary_color);
       formData.append('grading_scale', config.grading_scale);
+      formData.append('missing_score_policy', config.missing_score_policy);
+      formData.append('pass_mark', config.pass_mark);
+      formData.append('max_failed_subjects', String(config.max_failed_subjects ?? ''));
+      formData.append('auto_fee_reminders', String(config.auto_fee_reminders));
+      if (logoFile) {
+        formData.append('logo', logoFile);
+      }
       if (signatureFile) {
         formData.append('principal_signature', signatureFile);
       }
 
       const headers = { 'Content-Type': 'multipart/form-data' };
 
-      if (config.id) {
-        await api.put(`/schools/${config.id}/`, formData, { headers });
-      } else {
-        const res = await api.post('/schools/', formData, { headers });
-        setConfig(res.data);
-      }
+      const res = config.id
+        ? await api.patch(`/schools/${config.id}/`, formData, { headers })
+        : await api.post('/schools/', formData, { headers });
+      setConfig(res.data);
+      setLogoFile(null);
+      setSignatureFile(null);
+      await refreshBranding();
       setMessage('Settings saved successfully!');
     } catch (error) {
-      setMessage('Failed to save settings.');
+      setMessage(errorMessage(error, 'Failed to save settings.'));
     } finally {
       setIsSaving(false);
     }
@@ -105,18 +127,34 @@ const Settings: React.FC = () => {
             />
           </div>
           
-          <div className="flex flex-col w-full mb-4">
-            <label className="mb-1.5 text-sm font-medium text-foreground">Grading Scale</label>
-            <select 
-              className="flex w-full px-3 py-2 text-sm transition-colors bg-input border rounded-md border-border text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              value={config.grading_scale}
-              onChange={(e) => setConfig({...config, grading_scale: e.target.value})}
-            >
-              <option value="PERCENTAGE">Percentage (0-100)</option>
-              <option value="GPA">GPA (0.0-4.0)</option>
-              <option value="LETTER">Letter Grade (A, B, C...)</option>
-            </select>
+          <div>
+            <label className="block mb-1.5 text-sm font-medium" htmlFor="logo">School Logo (PNG/JPG)</label>
+            {config.logo && <img src={config.logo} alt="Current logo" className="object-contain h-16 mb-2" />}
+            <input id="logo" type="file" accept="image/*" className="w-full text-sm" onChange={(e) => setLogoFile(e.target.files?.[0] ?? null)} />
           </div>
+          <p className="text-xs text-muted-foreground">The name, logo and colours appear across the portal, on report cards and on receipts. Black with white keeps the standard theme.</p>
+
+          <h2 className="pt-4 font-semibold border-t">Grading rules</h2>
+          <Select label="Show scores as" value={config.grading_scale} onChange={(e) => setConfig({...config, grading_scale: e.target.value})}>
+            <option value="PERCENTAGE">Percentage (0-100)</option>
+            <option value="GPA">GPA (0.0-4.0)</option>
+            <option value="LETTER">Letter Grade (A, B, C...)</option>
+          </Select>
+          <Select label="When a student has no score for an exam" value={config.missing_score_policy} onChange={(e) => setConfig({...config, missing_score_policy: e.target.value})}>
+            <option value="INCOMPLETE">Keep the result incomplete until it is resolved</option>
+            <option value="ZERO">Count it as zero</option>
+          </Select>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input label="Pass mark (%)" type="number" min="0" max="100" step="0.01" value={config.pass_mark} onChange={(e) => setConfig({...config, pass_mark: e.target.value})} />
+            <Input label="Most failed subjects allowed" type="number" min="0" placeholder="No limit" value={config.max_failed_subjects ?? ''} onChange={(e) => setConfig({...config, max_failed_subjects: e.target.value})} />
+          </div>
+          <p className="text-xs text-muted-foreground">Used to suggest who passes the year. Changing the missing-score rule applies the next time term grades are computed.</p>
+
+          <h2 className="pt-4 font-semibold border-t">Fees</h2>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={config.auto_fee_reminders} onChange={(e) => setConfig({...config, auto_fee_reminders: e.target.checked})} />
+            Remind guardians automatically about invoices that are overdue or due within a week
+          </label>
 
           <div className="flex flex-col w-full mb-4">
             <label className="mb-1.5 text-sm font-medium text-foreground">Principal Signature (PNG/JPG)</label>

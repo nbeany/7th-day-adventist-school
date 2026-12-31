@@ -1,7 +1,15 @@
 from rest_framework import serializers
-from .models import Term, GradeLevel, Subject, Section, SubjectTeacher
+from core.mixins import ModelCleanMixin
+from .models import AcademicYear, Term, GradeLevel, Subject, Section, SubjectTeacher
 
-class TermSerializer(serializers.ModelSerializer):
+class AcademicYearSerializer(ModelCleanMixin, serializers.ModelSerializer):
+    class Meta:
+        model = AcademicYear
+        fields = '__all__'
+
+class TermSerializer(ModelCleanMixin, serializers.ModelSerializer):
+    academic_year_name = serializers.CharField(source='academic_year.name', read_only=True, default=None)
+
     class Meta:
         model = Term
         fields = '__all__'
@@ -18,6 +26,7 @@ class SubjectSerializer(serializers.ModelSerializer):
 
 class SectionSerializer(serializers.ModelSerializer):
     homeroom_teacher_name = serializers.SerializerMethodField(read_only=True)
+    grade_level_name = serializers.CharField(source='grade_level.name', read_only=True)
 
     class Meta:
         model = Section

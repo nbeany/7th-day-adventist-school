@@ -1,0 +1,52 @@
+# Updates one school's server. Started by hand: Actions > Deploy > Run
+# workflow, then choose the school.
+#
+# Each school is a GitHub environment (Settings > Environments) holding:
+#   secrets   SSH_HOST, SSH_USER, SSH_PRIVATE_KEY,
+#             SSH_KNOWN_HOSTS (output of: ssh-keyscan <server>)
+#   variable  DEPLOY_PATH (where the repository is cloned on the server)
+# The server needs its one-time setup first: see DEPLOYMENT.md.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      school:
+        description: School to update
+        required: true
+        type: environment
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.school }}
+    concurrency: deploy-${{ inputs.school }}
+    steps:
+      - name: Update the server to the tested commit
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy)
+          ssh -i ~/.ssh/id_deploy "$SSH_USER@$SSH_HOST" bash -s -- "'$DEPLOY_PATH'" "$GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+          cd "$1"
+          compose() { docker compose -f docker-compose.prod.yml --env-file .env.production "$@"; }
+          git fetch origin
+          compose exec -T backup sh /scripts/backup.sh
+          git checkout --detach "$2"
+          compose up -d --build
+          compose ps
+          REMOTE

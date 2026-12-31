@@ -22,12 +22,14 @@ class DashboardStatsView(APIView):
         
         if stats is None or force_refresh:
             # 1. User & Enrollment Stats
-            total_students = StudentProfile.objects.count()
+            total_students = StudentProfile.objects.filter(status='ACTIVE').count()
             total_teachers = User.objects.filter(role='TEACHER').count()
-            active_enrollments = StudentEnrollment.objects.filter(status='ACTIVE').count()
+            active_enrollments = StudentEnrollment.objects.filter(
+                status='ACTIVE'
+            ).values('student_id').distinct().count()
             
             # 2. Today's Attendance
-            today = timezone.now().date()
+            today = timezone.localdate()
             today_records = AttendanceRecord.objects.filter(date=today)
             total_recorded = today_records.count()
             present_count = today_records.filter(status='PRESENT').count()
@@ -65,7 +67,7 @@ class DashboardStatsView(APIView):
             # for the last 6 months.
             month_start = (today.replace(day=1) - timedelta(days=150)).replace(day=1)
             monthly_payments = (
-                Payment.objects.filter(payment_date__gte=month_start)
+                Payment.objects.filter(payment_date__gte=month_start, voided_at__isnull=True)
                 .annotate(month=TruncMonth('payment_date'))
                 .values('month')
                 .annotate(total=Sum('amount'))
